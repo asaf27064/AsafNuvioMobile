@@ -79,7 +79,7 @@ jobs:
 
   ios:
     needs: version
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 150
     env:
       LOCAL_PROPERTIES_BASE64: ${{ secrets.LOCAL_PROPERTIES_BASE64 }}
