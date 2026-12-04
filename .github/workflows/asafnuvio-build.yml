@@ -1,0 +1,135 @@
+# AsafNuvio (phone and iPhone): build the Android APKs and the unsigned iPhone IPA; with release=true also publish them
+# as a GitHub release, which the in-app updater reads (asaf27064/AsafNuvioMobile). Based on the official
+# android-release.yml (NuvioMedia/NuvioMobile), without its store and release-note machinery.
+name: AsafNuvio build
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Publish a release (the in-app updater picks it up)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: asafnuvio-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.v.outputs.name }}
+      code: ${{ steps.v.outputs.code }}
+      base: ${{ steps.v.outputs.base }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          set -euo pipefail
+          # Upstream's version stays the base; ours adds "-an.<run>"; the build number is upstream * 1000 + run.
+          base=$(grep -E '^MARKETING_VERSION=' iosApp/Configuration/Version.xcconfig | cut -d= -f2)
+          code=$(grep -E '^CURRENT_PROJECT_VERSION=' iosApp/Configuration/Version.xcconfig | cut -d= -f2)
+          core=${base%%-*}
+          echo "name=${core}-an.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "code=$(( code * 1000 + GITHUB_RUN_NUMBER % 1000 ))" >> "$GITHUB_OUTPUT"
+          echo "base=${base}" >> "$GITHUB_OUTPUT"
+
+  android:
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      LOCAL_PROPERTIES_BASE64: ${{ secrets.LOCAL_PROPERTIES_BASE64 }}
+      RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+      RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+      RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+      RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Secrets and version into place
+        run: |
+          set -euo pipefail
+          keystore="${RUNNER_TEMP}/asafnuvio-release.jks"
+          printf '%s' "${RELEASE_KEYSTORE_BASE64}" | base64 --decode > "${keystore}"
+          printf '%s' "${LOCAL_PROPERTIES_BASE64}" | base64 --decode > local.properties
+          {
+            echo ""
+            echo "NUVIO_RELEASE_STORE_FILE=${keystore}"
+            echo "NUVIO_RELEASE_KEY_ALIAS=${RELEASE_KEY_ALIAS}"
+            echo "NUVIO_RELEASE_KEY_PASSWORD=${RELEASE_KEY_PASSWORD}"
+            echo "NUVIO_RELEASE_STORE_PASSWORD=${RELEASE_STORE_PASSWORD}"
+          } >> local.properties
+          sed -i -E "s/^CURRENT_PROJECT_VERSION=.*/CURRENT_PROJECT_VERSION=${{ needs.version.outputs.code }}/" iosApp/Configuration/Version.xcconfig
+      - name: Build
+        run: ./gradlew :androidApp:assembleFullRelease -Pnuvio.app.versionName="${{ needs.version.outputs.name }}" --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: androidApp/build/outputs/apk/full/release/*.apk
+          if-no-files-found: error
+
+  ios:
+    needs: version
+    runs-on: macos-26
+    timeout-minutes: 150
+    env:
+      LOCAL_PROPERTIES_BASE64: ${{ secrets.LOCAL_PROPERTIES_BASE64 }}
+      GRADLE_OPTS: -Dfile.encoding=UTF-8
+      KOTLIN_DAEMON_JVMARGS: -Xmx2048M
+      NUVIO_GRADLE_JVMARGS: -Xmx4608M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M
+      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx4608M
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Newest Xcode on the machine
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          newest=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "${newest}/Contents/Developer"
+          xcodebuild -version
+      - name: Properties and version
+        run: |
+          set -euo pipefail
+          printf '%s' "${LOCAL_PROPERTIES_BASE64}" | base64 --decode > local.properties
+          sed -i '' -E "s/^CURRENT_PROJECT_VERSION=.*/CURRENT_PROJECT_VERSION=${{ needs.version.outputs.code }}/" iosApp/Configuration/Version.xcconfig
+      - name: iOS dependencies
+        run: ./scripts/prepare-ios-dependencies.sh
+      - name: Build the unsigned IPA
+        run: ./scripts/build-ios-ipa.sh "${{ needs.version.outputs.name }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios
+          path: build/ios-ipa/*.ipa
+          if-no-files-found: error
+
+  release:
+    if: ${{ inputs.release == true }}
+    needs: [version, android, ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          name="${{ needs.version.outputs.name }}"
+          gh release create "v${name}" out/android/*.apk out/ios/*.ipa --repo "${GITHUB_REPOSITORY}" \
+            --title "AsafNuvio ${name}" --latest \
+            --notes "AsafNuvio ${name} for phones and iPhone, based on Nuvio ${{ needs.version.outputs.base }} (NuvioMedia/NuvioMobile). The iPhone file is unsigned: install it with Sideloadly or AltStore."
