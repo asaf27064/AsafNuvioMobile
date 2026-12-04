@@ -40,7 +40,7 @@ internal object AppUpdaterRepository {
     suspend fun getLatestChannelUpdate(channel: UpdateChannel): Result<AppUpdate> = runCatching {
         val response = httpRequestRaw(
             method = "GET",
-            url = "https://api.github.com/repos/asaf27064/AsafNuvioMobile/${releasePath(channel)}" // AsafNuvio: our releases,
+            url = "https://api.github.com/repos/asaf27064/AsafNuvioMobile/${releasePath(channel)}", // AsafNuvio: our releases
             headers = mapOf(
                 "Accept" to "application/vnd.github+json",
                 "User-Agent" to "NuvioMobile",
