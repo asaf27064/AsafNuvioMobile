@@ -79,7 +79,8 @@ jobs:
 
   ios:
     needs: version
-    runs-on: macos-15
+    # iOS 27 APIs (UIHingeInteraction, verticalBarEdge...): Xcode 27, which macos-15 does not have (16.x only).
+    runs-on: macos-26
     timeout-minutes: 150
     env:
       LOCAL_PROPERTIES_BASE64: ${{ secrets.LOCAL_PROPERTIES_BASE64 }}
@@ -117,7 +118,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: ${{ inputs.release == true }}
+    # Android goes out even when the iPhone build fails or finds no Mac; the IPA joins when there is one.
+    if: ${{ inputs.release == true && !cancelled() && needs.android.result == 'success' }}
     needs: [version, android, ios]
     runs-on: ubuntu-latest
     steps:
@@ -130,6 +132,8 @@ jobs:
         run: |
           set -euo pipefail
           name="${{ needs.version.outputs.name }}"
-          gh release create "v${name}" out/android/*.apk out/ios/*.ipa --repo "${GITHUB_REPOSITORY}" \
+          files=(out/android/*.apk)
+          if ls out/ios/*.ipa >/dev/null 2>&1; then files+=(out/ios/*.ipa); else echo "No iPhone file in this build."; fi
+          gh release create "v${name}" "${files[@]}" --repo "${GITHUB_REPOSITORY}" \
             --title "AsafNuvio ${name}" --latest \
             --notes "AsafNuvio ${name} for phones and iPhone, based on Nuvio ${{ needs.version.outputs.base }} (NuvioMedia/NuvioMobile). The iPhone file is unsigned: install it with Sideloadly or AltStore."
