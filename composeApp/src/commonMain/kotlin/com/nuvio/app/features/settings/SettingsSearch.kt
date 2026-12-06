@@ -479,6 +479,15 @@ internal fun settingsSearchEntries(
         title = stringResource(Res.string.compose_settings_page_media_servers),
         description = stringResource(Res.string.settings_content_discovery_media_servers_description),
     )
+    // AsafNuvio: searching "Telegram" finds it (its page lives under Media servers).
+    if (com.nuvio.app.features.telegram.TdClient.available()) {
+        addPage(
+            page = SettingsPage.MediaServers,
+            key = "asafnuvio-telegram",
+            title = stringResource(Res.string.asafnuvio_tg_sign_in_title),
+            description = stringResource(Res.string.asafnuvio_tg_add_description),
+        )
+    }
     if (pluginsEnabled) {
         addPage(
             page = SettingsPage.Plugins,

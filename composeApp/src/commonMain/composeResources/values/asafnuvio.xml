@@ -40,5 +40,6 @@
     <string name="asafnuvio_tg_first_title">Connect Telegram too?</string>
     <string name="asafnuvio_tg_first_subtitle">Sources from your own groups and channels, next to the usual ones. The sign-in stays on this device only.</string>
     <string name="asafnuvio_tg_later">Later</string>
-    <string name="asafnuvio_tg_first_done">Telegram connected. To add groups as rows on Home: Settings, %1$s, Telegram</string>
+    <string name="asafnuvio_tg_first_done">Telegram connected. To add groups as rows on Home: Settings, Telegram</string>
+    <string name="asafnuvio_tg_settings_connected">Connected. Groups, channels and rows on Home</string>
 </resources>

@@ -70,6 +70,14 @@ internal fun LazyListScope.settingsRootContent(
                             isTablet = isTablet,
                             onPageClick = onPageClick,
                         )
+                        // AsafNuvio: Telegram on the main page, not three levels down (Asaf, 2026-12-06).
+                        if (com.nuvio.app.features.telegram.TdClient.available()) {
+                            SettingsGroupDivider(isTablet = isTablet)
+                            com.nuvio.app.features.asafnuvio.AsafNuvioTelegramSettingsRow(
+                                isTablet = isTablet,
+                                onOpenServer = { onPageClick(SettingsPage.MediaServer) },
+                            )
+                        }
                         SettingsGroupDivider(isTablet = isTablet)
                         SettingsPageRow(
                             page = SettingsPage.Playback,

@@ -18,8 +18,6 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.asafnuvio_tg_first_done
-import nuvio.composeapp.generated.resources.compose_settings_page_content_discovery
-import nuvio.composeapp.generated.resources.compose_settings_page_media_servers
 import org.jetbrains.compose.resources.getString
 
 /**
@@ -50,8 +48,7 @@ internal fun AsafNuvioTelegramFirstRun(profileId: Int) {
         onConnected = {
             show = false
             scope.launch {
-                val path = getString(Res.string.compose_settings_page_content_discovery) + ", " + getString(Res.string.compose_settings_page_media_servers)
-                NuvioToastController.show(getString(Res.string.asafnuvio_tg_first_done, path), durationMillis = 6_000L)
+                NuvioToastController.show(getString(Res.string.asafnuvio_tg_first_done), durationMillis = 6_000L)
             }
         },
         onDismiss = { show = false },

@@ -114,19 +114,25 @@ internal fun TelegramSignInSheet(
         when (val a = auth) {
             TgAuth.Idle -> TdClient.start()
             is TgAuth.Qr -> if (wantApp && a.link.isNotBlank()) appFailed = !TgPlatform.openLink(a.link)
-            is TgAuth.Ready -> if (!saving) {
-                saving = true
-                try {
-                    val connection = ServerRepository.connect(provider) { TelegramServerProvider.signInOfThisDevice() }
-                    dismissNuvioBottomSheet(sheetState) { onConnected(connection) }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (failure: Exception) {
-                    error = failure.message
-                    saving = false
-                }
-            }
             else -> Unit
+        }
+    }
+    // Signed in: save the connection once. Keyed on "signed in" itself, not on the state: Ready("") turns into
+    // Ready(name) a moment later, and keying on the state cancelled the save half-way and never retried it (the sheet
+    // then said "connecting to Telegram" forever; Asaf, 2026-12-06).
+    val signedIn = auth is TgAuth.Ready
+    LaunchedEffect(signedIn) {
+        if (!signedIn || saving) return@LaunchedEffect
+        saving = true
+        try {
+            val connection = ServerRepository.connect(provider) { TelegramServerProvider.signInOfThisDevice() }
+            dismissNuvioBottomSheet(sheetState) { onConnected(connection) }
+        } catch (cancelled: CancellationException) {
+            saving = false
+            throw cancelled
+        } catch (failure: Exception) {
+            error = failure.message
+            saving = false
         }
     }
 
