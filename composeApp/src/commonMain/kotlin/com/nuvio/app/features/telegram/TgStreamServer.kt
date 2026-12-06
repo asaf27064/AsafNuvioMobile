@@ -81,7 +81,7 @@ object TgStreamServer {
 
     private fun ensureStarted(): Int {
         synchronized(lock) {
-            server?.takeIf { !it.isClosed }?.let { return port }
+            if (server != null) return port
             if (key.isEmpty()) {
                 key = runCatching { ServerStorage.read(KEY_STORAGE) }.getOrNull()?.takeIf { it.length >= 16 }
                     ?: Random.nextBytes(16).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
@@ -96,10 +96,12 @@ object TgStreamServer {
             server = bound
             port = (bound.localAddress as? InetSocketAddress)?.port ?: PREFERRED_PORT
             scope.launch {
-                while (!bound.isClosed) {
+                while (true) {
                     val client = try { bound.accept() } catch (e: CancellationException) { throw e } catch (_: Throwable) { break }
                     scope.launch { handle(client) }
                 }
+                // The listening socket failed: the next address asked for opens a new one.
+                synchronized(lock) { if (server === bound) server = null }
             }
             return port
         }

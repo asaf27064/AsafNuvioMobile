@@ -108,6 +108,7 @@ internal fun AppGate(
     LaunchedEffect(Unit) {
         if (!ownsAppRuntime) return@LaunchedEffect
         AuthRepository.initialize()
+        com.nuvio.app.features.asafnuvio.AsafNuvioFreeBuild.start() // AsafNuvio: the free build for guests
     }
 
     LaunchedEffect(Unit) {

@@ -173,6 +173,21 @@ object ThemeColors {
         backgroundCard = Color(0xFF222222),
     )
 
+    // AsafNuvio: the site's blue to purple (the same as AsafNuvio TV's theme).
+    val AsafNuvio = ThemeColorPalette(
+        secondary = Color(0xFF38A8FF),
+        secondaryVariant = Color(0xFF7B6CFF),
+        accentGradient = listOf(Color(0xFFB8E3FF), Color(0xFF38A8FF), Color(0xFF7B6CFF)),
+        nativeAccentHex = "#38A8FF",
+        onSecondary = Color.White,
+        onSecondaryVariant = Color.White,
+        focusRing = Color(0xFF8FD0FF),
+        focusBackground = Color(0xFF17213A),
+        background = Color(0xFF0A0C13),
+        backgroundElevated = Color(0xFF151927),
+        backgroundCard = Color(0xFF161B2B),
+    )
+
     fun getColorPalette(
         theme: AppTheme,
         customColors: CustomThemeColors = CustomThemeColors.Default,
@@ -190,5 +205,6 @@ object ThemeColors {
         AppTheme.AMBER -> Amber
         AppTheme.ROSE -> Rose
         AppTheme.WHITE -> White
+        AppTheme.ASAFNUVIO -> AsafNuvio
     }
 }

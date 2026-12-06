@@ -30,4 +30,5 @@
     <string name="asafnuvio_tg_select_all">בחירת הכל</string>
     <string name="asafnuvio_tg_clear_all">ניקוי הכל</string>
     <string name="asafnuvio_tg_count">%1$d מתוך %2$d בבית</string>
+    <string name="theme_asafnuvio">AsafNuvio</string>
 </resources>
