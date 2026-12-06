@@ -69,6 +69,18 @@ jobs:
             echo "NUVIO_RELEASE_STORE_PASSWORD=${RELEASE_STORE_PASSWORD}"
           } >> local.properties
           sed -i -E "s/^CURRENT_PROJECT_VERSION=.*/CURRENT_PROJECT_VERSION=${{ needs.version.outputs.code }}/" iosApp/Configuration/Version.xcconfig
+      - name: Telegram keys (their shape only, never their values)
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          id=$(printf '%s' "${TELEGRAM_API_ID}" | tr -d '[:space:]')
+          hash=$(printf '%s' "${TELEGRAM_API_HASH}" | tr -d '[:space:]')
+          if [[ "${id}" =~ ^[0-9]{1,10}$ && "${hash}" =~ ^[0-9a-fA-F]{32}$ ]]; then
+            echo "Telegram keys: present and well formed."
+          else
+            echo "::warning::Telegram keys are missing or malformed (TELEGRAM_API_ID: digits; TELEGRAM_API_HASH: 32 hex characters). This build has no Telegram."
+          fi
       - name: TDLib (prebuilt libtdjson, pinned)
         run: |
           set -euo pipefail
