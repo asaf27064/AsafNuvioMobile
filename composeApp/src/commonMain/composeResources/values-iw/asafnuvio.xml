@@ -9,7 +9,6 @@
     <string name="asafnuvio_tg_phone">מספר טלפון</string>
     <string name="asafnuvio_tg_phone_hint">+972 50 123 4567</string>
     <string name="asafnuvio_tg_send_code">שלחו לי קוד</string>
-    <string name="asafnuvio_tg_use_app">התחברות דרך אפליקציית טלגרם בטלפון הזה</string>
     <string name="asafnuvio_tg_confirm_in_app">אשרו את הכניסה באפליקציית טלגרם שנפתחה. אם היא לא נפתחה, לחצו על הכפתור.</string>
     <string name="asafnuvio_tg_open_app">פתיחת טלגרם</string>
     <string name="asafnuvio_tg_no_app">טלגרם לא נפתח. אפשר להתחבר עם מספר טלפון במקום.</string>

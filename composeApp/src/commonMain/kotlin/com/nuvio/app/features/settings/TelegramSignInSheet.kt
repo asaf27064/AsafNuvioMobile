@@ -58,15 +58,14 @@ import nuvio.composeapp.generated.resources.asafnuvio_tg_sign_in_title
 import nuvio.composeapp.generated.resources.asafnuvio_tg_start_over
 import nuvio.composeapp.generated.resources.asafnuvio_tg_starting
 import nuvio.composeapp.generated.resources.asafnuvio_tg_unavailable
-import nuvio.composeapp.generated.resources.asafnuvio_tg_use_app
 import nuvio.composeapp.generated.resources.asafnuvio_tg_use_phone
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * AsafNuvio: signing in to Telegram on a phone. A phone cannot scan its own screen, so instead of the TV's QR it
- * offers the two ways Telegram itself offers on a phone: confirm in the Telegram app on this phone (the same sign-in
- * link the QR holds), or a phone number and the code Telegram sends. Signed in, the Telegram connection is saved
- * (this device only) and its page opens, to choose the groups and channels for Home.
+ * AsafNuvio: signing in to Telegram on a phone. A phone cannot scan its own screen, so instead of the TV's QR it signs
+ * in the way Telegram's own apps do on a phone: the phone number, the code Telegram sends (to the Telegram app, or by
+ * SMS), the two-step password if there is one. (Telegram does not accept its QR sign-in link opened from another app.)
+ * Signed in, the Telegram connection is saved (this device only) and its page opens, to choose groups and channels.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -163,11 +162,6 @@ internal fun TelegramSignInSheet(
                             enabled = !busy && phone.count { it.isDigit() } >= 7,
                             loading = busy,
                         ) { run { TdClient.submitPhone(normalizePhone(phone)) } }
-                        SignInTextButton(stringResource(Res.string.asafnuvio_tg_use_app), enabled = !busy) {
-                            wantApp = true
-                            appFailed = false
-                            TdClient.startQrLogin()
-                        }
                     }
                     is TgAuth.Qr -> {
                         SignInStatusLine(stringResource(if (appFailed) Res.string.asafnuvio_tg_no_app else Res.string.asafnuvio_tg_confirm_in_app), loading = !appFailed)

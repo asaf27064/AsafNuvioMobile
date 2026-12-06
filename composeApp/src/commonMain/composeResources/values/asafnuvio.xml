@@ -8,7 +8,6 @@
     <string name="asafnuvio_tg_phone">Phone number</string>
     <string name="asafnuvio_tg_phone_hint">+972 50 123 4567</string>
     <string name="asafnuvio_tg_send_code">Send me a code</string>
-    <string name="asafnuvio_tg_use_app">Sign in through the Telegram app on this phone</string>
     <string name="asafnuvio_tg_confirm_in_app">Confirm the sign-in in the Telegram app that opened. If it did not open, tap the button.</string>
     <string name="asafnuvio_tg_open_app">Open Telegram</string>
     <string name="asafnuvio_tg_no_app">Telegram did not open. Sign in with your phone number instead.</string>
