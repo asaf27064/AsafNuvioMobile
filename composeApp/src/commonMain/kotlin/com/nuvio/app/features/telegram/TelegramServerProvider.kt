@@ -60,9 +60,7 @@ class TelegramServerProvider : ServerProvider {
 
     override suspend fun libraries(session: ServerSession): List<ServerLibrary> {
         ready()
-        val chats = TdClient.request(buildJsonObject {
-            put("@type", "getChats"); put("chat_list", buildJsonObject { put("@type", "chatListMain") }); put("limit", 300)
-        })["chat_ids"]?.jsonArray.orEmpty().mapNotNull { it.str()?.toLongOrNull() }
+        val chats = TdClient.allChatIds()
         // Live now first, then the viewer's Telegram folders, then each group and channel. All start off.
         val live = ServerLibrary(id = LIVE_LIBRARY, name = "🔴 שידורים חיים עכשיו", kind = ServerMediaKind.MOVIE, selected = false)
         val folders = TdClient.folders().map { (id, name) -> ServerLibrary(id = "f$id", name = "📁 $name", kind = ServerMediaKind.MOVIE, selected = false) }
@@ -119,7 +117,7 @@ class TelegramServerProvider : ServerProvider {
         return listOf("searchMessagesFilterVideo", "searchMessagesFilterDocument").flatMap { filter ->
             TdClient.request(buildJsonObject {
                 put("@type", "searchMessages")
-                put("chat_list", chatList ?: buildJsonObject { put("@type", "chatListMain") })
+                put("chat_list", chatList ?: kotlinx.serialization.json.JsonNull)
                 put("query", query)
                 put("offset", "")
                 put("limit", limit)

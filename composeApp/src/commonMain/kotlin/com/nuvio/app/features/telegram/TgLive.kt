@@ -43,9 +43,7 @@ object TgLive {
 
     /** The viewer's chats that are broadcasting right now. */
     suspend fun liveNow(): List<LiveChat> {
-        val ids = TdClient.request(buildJsonObject {
-            put("@type", "getChats"); put("chat_list", buildJsonObject { put("@type", "chatListMain") }); put("limit", 300)
-        })["chat_ids"]?.jsonArray?.mapNotNull { it.str()?.toLongOrNull() }.orEmpty()
+        val ids = TdClient.allChatIds()
         return ids.mapNotNull { chatId -> liveChat(chatId) }
     }
 
@@ -74,18 +72,32 @@ object TgLive {
                 TdClient.request(buildJsonObject {
                     put("@type", "joinVideoChat"); put("group_call_id", groupCallId)
                     put("join_parameters", buildJsonObject {
-                        put("@type", "groupCallJoinParameters"); put("audio_source_id", (100000..900000).random())
-                        put("payload", "{\"ufrag\":\"\",\"pwd\":\"\",\"fingerprints\":[],\"ssrc\":0}")
+                        val ssrc = kotlin.random.Random.nextInt(100_000, 900_000)
+                        put("@type", "groupCallJoinParameters"); put("audio_source_id", ssrc)
+                        put("payload", joinPayload(ssrc))
                         put("is_muted", true); put("is_my_video_enabled", false)
                     })
                     put("invite_hash", "")
                 })
             }
-            report("join", mapOf("ok" to join.isSuccess.toString(), "error" to (join.exceptionOrNull()?.message ?: "")))
+            report("join", mapOf("ok" to join.isSuccess.toString(), "error" to (join.exceptionOrNull()?.message ?: ""),
+                "stream" to (join.getOrNull()?.get("text").str()?.contains("\"stream\":true") == true).toString()))
             runCatching { ask() }.getOrNull() ?: return null
         }
         if (streams.isNotEmpty()) report("streams", mapOf("count" to streams.size.toString(), "channels" to streams.joinToString(",") { "${it.channel}/${it.scale}" }))
         return streams.firstOrNull()
+    }
+
+    /**
+     * A listener's join: Telegram wants a WebRTC-shaped payload whose ssrc is the audio source id. The old empty one
+     * (ssrc 0) was refused as GROUPCALL_SSRC_DUPLICATE_MUCH (2026-12-06, a user's channel broadcast). A stream-only
+     * listener never opens the connection, so random credentials are enough to be let in.
+     */
+    private fun joinPayload(ssrc: Int): String {
+        val abc = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        fun word(n: Int) = (1..n).map { abc[kotlin.random.Random.nextInt(abc.length)] }.joinToString("")
+        val fp = (1..32).joinToString(":") { kotlin.random.Random.nextInt(256).toString(16).padStart(2, '0').uppercase() }
+        return "{\"ufrag\":\"${word(4)}\",\"pwd\":\"${word(24)}\",\"fingerprints\":[{\"hash\":\"sha-256\",\"setup\":\"active\",\"fingerprint\":\"$fp\"}],\"ssrc\":$ssrc}"
     }
 
     /** One segment, Telegram's header taken off: the container's name and the file. */

@@ -226,6 +226,14 @@ object TdClient {
         TdJson.send(id, request.toString())
     }
 
+    /** The viewer's chats: the main list, then the archive (where Telegram puts many channels by itself). */
+    suspend fun allChatIds(limit: Int = 500): List<Long> = listOf("chatListMain", "chatListArchive").flatMap { list ->
+        runCatching {
+            request(buildJsonObject { put("@type", "getChats"); put("chat_list", buildJsonObject { put("@type", list) }); put("limit", limit) })["chat_ids"]
+                ?.let { it as? kotlinx.serialization.json.JsonArray }.orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.toLongOrNull() }
+        }.getOrDefault(emptyList())
+    }.distinct()
+
     /** A request and its answer; an "error" answer throws [TdException]. */
     suspend fun request(request: JsonObject, timeoutMs: Long = 30_000): JsonObject = requestOn(clientId(), request, timeoutMs)
 
