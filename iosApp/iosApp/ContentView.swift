@@ -95,6 +95,9 @@ final class RootComposeViewController: UIViewController {
         ])
         self.leadingConstraint = leadingConstraint
         self.trailingConstraint = trailingConstraint
+        // AsafNuvio: the iOS 27.1 parts compile only with the iOS 27 SDK (Xcode 27, flag ASAFNUVIO_IOS27_SDK); with an
+        // older Xcode the app is built without them (no hinge or vertical-bar handling, everything else the same).
+        #if ASAFNUVIO_IOS27_SDK
         if #available(iOS 27.1, *) {
             registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) {
                 (controller: RootComposeViewController, _: UITraitCollection) in
@@ -107,6 +110,7 @@ final class RootComposeViewController: UIViewController {
                 })
             }
         }
+        #endif
         contentController.didMove(toParent: self)
     }
 
@@ -124,6 +128,7 @@ final class RootComposeViewController: UIViewController {
 
     private func updateFold() {
         guard let hinge else { return }
+        #if ASAFNUVIO_IOS27_SDK
         guard #available(iOS 27.1, *), isHalfOpen,
               let fold = view.reservedRegions(kind: .division).first(where: { $0.frame.width > $0.frame.height })
         else {
@@ -131,6 +136,9 @@ final class RootComposeViewController: UIViewController {
             return
         }
         hinge.update(top: Double(fold.frame.minY), bottom: Double(fold.frame.maxY))
+        #else
+        hinge.clear()
+        #endif
     }
 
     private func updateVerticalBar() {
@@ -144,6 +152,9 @@ final class RootComposeViewController: UIViewController {
     }
 
     private var verticalBarInsets: NSDirectionalEdgeInsets {
+        #if !ASAFNUVIO_IOS27_SDK
+        return .zero
+        #else
         guard #available(iOS 27.1, *) else { return .zero }
         let insets = view.safeAreaInsets
         let isRightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
@@ -155,6 +166,7 @@ final class RootComposeViewController: UIViewController {
         default:
             return .zero
         }
+        #endif
     }
 
     override var childForHomeIndicatorAutoHidden: UIViewController? {
@@ -1032,11 +1044,15 @@ private struct DetailDestinationView: View {
 private extension View {
     @ViewBuilder
     func verticalBarDisabled(_ disabled: Bool) -> some View {
+        #if ASAFNUVIO_IOS27_SDK
         if #available(iOS 27.1, *), disabled {
             toolbarVerticalBehavior(.disabled)
         } else {
             self
         }
+        #else
+        self
+        #endif
     }
 }
 

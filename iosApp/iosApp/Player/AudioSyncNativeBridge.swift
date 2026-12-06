@@ -383,7 +383,8 @@ final class AudioSyncSherpaRecognizer: NSObject, AudioSyncNativeRecognizer {
     private var recognizer: OpaquePointer?
 
     init?(encoder: String, decoder: String, joiner: String, tokens: String, threads: Int32, provider: String) {
-        let strings = [encoder, decoder, joiner, tokens, provider, "transducer", "greedy_search"].map { strdup($0) }
+        // AsafNuvio: withCString, which every SDK's strdup accepts (Xcode 26.6 would not convert a String here).
+        let strings = [encoder, decoder, joiner, tokens, provider, "transducer", "greedy_search"].map { value in value.withCString { strdup($0) } }
         defer { strings.forEach { free($0) } }
         var config = SherpaOnnxOfflineRecognizerConfig()
         config.feat_config.sample_rate = audioSyncSampleRate
