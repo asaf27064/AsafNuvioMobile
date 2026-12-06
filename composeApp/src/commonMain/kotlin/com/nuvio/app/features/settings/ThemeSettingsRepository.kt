@@ -82,6 +82,7 @@ object ThemeSettingsRepository {
     private fun loadFromDisk() {
         hasLoaded = true
         applyProfileTheme(ProfileRepository.activeProfileId)
+        com.nuvio.app.features.asafnuvio.AsafNuvioTheme.once() // AsafNuvio: our theme, once per profile
         _amoledEnabled.value = ThemeSettingsStorage.loadAmoledEnabled() ?: false
         val liquidGlassEnabled = ThemeSettingsStorage.loadLiquidGlassNativeTabBarEnabled() ?: false
         _liquidGlassNativeTabBarEnabled.value = liquidGlassEnabled

@@ -239,7 +239,8 @@ object ProfileSettingsSync {
         ensureRepositoriesLoaded()
         return MobileProfileSettingsBlob(
             features = MobileProfileSettingsFeatures(
-                themeSettings = ThemeSettingsStorage.exportToSyncPayload(),
+                // AsafNuvio: our theme never goes up to the account (the official app reads it too).
+                themeSettings = com.nuvio.app.features.asafnuvio.AsafNuvioTheme.forAccount(ThemeSettingsStorage.exportToSyncPayload()),
                 posterCardStyleSettingsPayload = PosterCardStyleStorage.loadPayload().orEmpty().trim(),
                 customPosterUrlPattern = CustomPosterUrlStorage.loadPattern().orEmpty().trim(),
                 customPosterEnabledScreens = CustomPosterUrlStorage.loadEnabledScreens()
@@ -275,7 +276,7 @@ object ProfileSettingsSync {
     }
 
     private fun applyRemoteBlob(blob: MobileProfileSettingsBlob) {
-        ThemeSettingsStorage.replaceFromSyncPayload(blob.features.themeSettings)
+        ThemeSettingsStorage.replaceFromSyncPayload(com.nuvio.app.features.asafnuvio.AsafNuvioTheme.fromAccount(blob.features.themeSettings))
         ThemeSettingsRepository.onProfileChanged()
 
         PosterCardStyleStorage.savePayload(blob.features.posterCardStyleSettingsPayload)
