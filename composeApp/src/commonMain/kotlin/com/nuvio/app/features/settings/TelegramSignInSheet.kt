@@ -58,6 +58,9 @@ import nuvio.composeapp.generated.resources.asafnuvio_tg_sign_in_title
 import nuvio.composeapp.generated.resources.asafnuvio_tg_start_over
 import nuvio.composeapp.generated.resources.asafnuvio_tg_starting
 import nuvio.composeapp.generated.resources.asafnuvio_tg_unavailable
+import nuvio.composeapp.generated.resources.asafnuvio_tg_first_subtitle
+import nuvio.composeapp.generated.resources.asafnuvio_tg_first_title
+import nuvio.composeapp.generated.resources.asafnuvio_tg_later
 import nuvio.composeapp.generated.resources.asafnuvio_tg_use_phone
 import org.jetbrains.compose.resources.stringResource
 
@@ -73,6 +76,7 @@ internal fun TelegramSignInSheet(
     provider: TelegramServerProvider,
     onConnected: (ServerConnection) -> Unit,
     onDismiss: () -> Unit,
+    firstRun: Boolean = false, // AsafNuvio: the one-time offer after a profile is chosen (with "later")
 ) {
     val tokens = MaterialTheme.nuvio
     val scope = rememberCoroutineScope()
@@ -137,8 +141,8 @@ internal fun TelegramSignInSheet(
                 .padding(start = tokens.spacing.sheetPadding, end = tokens.spacing.sheetPadding, bottom = tokens.spacing.sheetPadding),
         ) {
             SheetHeader(
-                title = stringResource(Res.string.asafnuvio_tg_sign_in_title),
-                subtitle = stringResource(Res.string.asafnuvio_tg_sign_in_subtitle),
+                title = stringResource(if (firstRun) Res.string.asafnuvio_tg_first_title else Res.string.asafnuvio_tg_sign_in_title),
+                subtitle = stringResource(if (firstRun) Res.string.asafnuvio_tg_first_subtitle else Res.string.asafnuvio_tg_sign_in_subtitle),
             )
             Spacer(modifier = Modifier.height(NuvioTokens.Space.s20))
             Column(verticalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s12)) {
@@ -234,6 +238,12 @@ internal fun TelegramSignInSheet(
                 }
             }
             SignInErrorText(error)
+            if (firstRun) {
+                Spacer(modifier = Modifier.height(NuvioTokens.Space.s8))
+                SignInTextButton(stringResource(Res.string.asafnuvio_tg_later), enabled = !busy) {
+                    scope.launch { dismissNuvioBottomSheet(sheetState) { onDismiss() } }
+                }
+            }
         }
     }
 }

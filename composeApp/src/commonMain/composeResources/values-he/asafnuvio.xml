@@ -38,4 +38,8 @@
     <string name="asafnuvio_sub_chosen_ai">נבחרה כתובית: 🤖 תרגום AI של AsafNuvio</string>
     <string name="asafnuvio_sub_builtin">מובנית בקובץ</string>
     <string name="asafnuvio_sub_none">לא נבחרה כתובית</string>
+    <string name="asafnuvio_tg_first_title">לחבר גם את טלגרם?</string>
+    <string name="asafnuvio_tg_first_subtitle">מקורות צפייה מהקבוצות והערוצים שלך, לצד המקורות הרגילים. החיבור נשמר רק במכשיר הזה.</string>
+    <string name="asafnuvio_tg_later">אחר כך</string>
+    <string name="asafnuvio_tg_first_done">טלגרם מחובר. כדי להוסיף קבוצות כשורות בבית: הגדרות, %1$s, טלגרם</string>
 </resources>

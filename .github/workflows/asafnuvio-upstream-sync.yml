@@ -1,0 +1,41 @@
+# AsafNuvio (phone and iPhone): every morning, a pull request with what is new in the official Nuvio phone app
+# (NuvioMedia/NuvioMobile, cmp-rewrite) into `asafnuvio`, the line the app is built from (Asaf, 2026-12-06: "מה עם
+# עדכוני נוביו הרגיל?"). Merging it is a decision; a conflict is resolved in that pull request.
+#
+# The pull request comes straight from the official repository (it is in this fork's network), so nothing is pushed
+# here (GitHub's own token may not push a branch that changes workflow files). Once open, it follows the official
+# branch by itself.
+name: Upstream sync (official Nuvio)
+
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: asafnuvio
+          fetch-depth: 0
+
+      - name: Open the pull request when there is something new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/NuvioMedia/NuvioMobile.git
+          git fetch --no-tags upstream cmp-rewrite
+          new=$(git rev-list --count HEAD..upstream/cmp-rewrite)
+          if [ "$new" = "0" ]; then echo "Official Nuvio: up to date."; exit 0; fi
+          open=$(gh pr list --repo "${GITHUB_REPOSITORY}" --base asafnuvio --state open --json number,headRepositoryOwner --jq '[.[] | select(.headRepositoryOwner.login == "NuvioMedia")] | length')
+          if [ "$open" != "0" ]; then echo "Official Nuvio: a pull request is open and follows the branch ($new new commits)."; exit 0; fi
+          log=$(git log --no-merges --pretty='- %s (%h)' HEAD..upstream/cmp-rewrite | head -60)
+          body=$(printf 'What is new in the official Nuvio phone app: %s commits when this was opened (the pull request follows the branch from here on).\n\n%s\n\nMerge to take them. If GitHub shows a conflict, it is resolved in this pull request.' "$new" "$log")
+          gh pr create --repo "${GITHUB_REPOSITORY}" --base asafnuvio --head NuvioMedia:cmp-rewrite --title "Official Nuvio: new changes" --body "$body" --no-maintainer-edit

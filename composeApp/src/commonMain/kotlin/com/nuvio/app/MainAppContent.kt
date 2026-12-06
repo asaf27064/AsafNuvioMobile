@@ -2144,6 +2144,11 @@ internal fun MainAppContent(
                     .zIndex(20f),
             )
 
+            // AsafNuvio: Telegram offered once per profile, after the profile opens.
+            if (ownsAppRuntime && rootContentReady) {
+                com.nuvio.app.features.asafnuvio.AsafNuvioTelegramFirstRun(profileId = activePlaybackProfileId)
+            }
+
             }
         }
 }
