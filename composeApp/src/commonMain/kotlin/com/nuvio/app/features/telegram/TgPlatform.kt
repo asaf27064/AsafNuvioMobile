@@ -22,6 +22,11 @@ internal expect object TgPlatform {
     /** Where a profile's downloaded Telegram files live (a cache the system may clear). */
     fun filesDir(profile: Int): String
     fun fileExists(path: String): Boolean
+    /** A whole small text file (the local index); null when it is not there. */
+    fun readText(path: String): String?
+    /** Writes a text file whole (through a temporary file, so a crash never leaves half of it). */
+    fun writeText(path: String, text: String): Boolean
+    fun deleteFile(path: String)
     fun freeCacheBytes(): Long
     fun deviceModel(): String
     fun systemVersion(): String

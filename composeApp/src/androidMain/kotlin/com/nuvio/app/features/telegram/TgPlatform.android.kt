@@ -33,6 +33,20 @@ internal actual object TgPlatform {
 
     actual fun fileExists(path: String): Boolean = ::appContext.isInitialized && path.startsWith("/") && File(path).exists()
 
+    actual fun readText(path: String): String? = runCatching { File(path).takeIf { it.exists() }?.readText() }.getOrNull()
+
+    actual fun writeText(path: String, text: String): Boolean = runCatching {
+        val file = File(path)
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        tmp.writeText(text)
+        tmp.renameTo(file) || (file.delete() && tmp.renameTo(file))
+    }.getOrDefault(false)
+
+    actual fun deleteFile(path: String) {
+        runCatching { File(path).delete() }
+    }
+
     actual fun freeCacheBytes(): Long = runCatching { appContext.cacheDir.usableSpace }.getOrDefault(0L)
 
     actual fun deviceModel(): String = "${Build.MANUFACTURER} ${Build.MODEL}".trim()

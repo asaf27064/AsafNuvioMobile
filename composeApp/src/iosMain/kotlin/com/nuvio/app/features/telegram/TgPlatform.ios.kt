@@ -15,11 +15,16 @@ import platform.Foundation.NSUserDomainMask
 import platform.UIKit.UIApplication
 import platform.UIKit.UIDevice
 import platform.posix.FILE
+import platform.posix.SEEK_END
 import platform.posix.SEEK_SET
 import platform.posix.fclose
 import platform.posix.fopen
 import platform.posix.fread
 import platform.posix.fseeko
+import platform.posix.ftello
+import platform.posix.fwrite
+import platform.posix.remove
+import platform.posix.rename
 
 internal actual object TgPlatform {
     private fun dir(kind: platform.Foundation.NSSearchPathDirectory): String =
@@ -33,6 +38,37 @@ internal actual object TgPlatform {
         dir(NSCachesDirectory) + "/" + (if (profile == 1) "tdlib-files" else "tdlib-files-p$profile")
 
     actual fun fileExists(path: String): Boolean = path.startsWith("/") && NSFileManager.defaultManager.fileExistsAtPath(path)
+
+    @OptIn(ExperimentalForeignApi::class)
+    actual fun readText(path: String): String? {
+        val f = fopen(path, "rb") ?: return null
+        try {
+            if (fseeko(f, 0, SEEK_END) != 0) return null
+            val size = ftello(f)
+            if (size <= 0L) return ""
+            if (fseeko(f, 0, SEEK_SET) != 0) return null
+            val buffer = ByteArray(size.toInt())
+            val n = buffer.usePinned { pinned -> fread(pinned.addressOf(0), 1u, size.toULong(), f) }
+            return buffer.decodeToString(0, n.toInt())
+        } finally {
+            fclose(f)
+        }
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    actual fun writeText(path: String, text: String): Boolean {
+        val tmp = "$path.tmp"
+        val f = fopen(tmp, "wb") ?: return false
+        val bytes = text.encodeToByteArray()
+        val n = if (bytes.isEmpty()) 0uL else bytes.usePinned { pinned -> fwrite(pinned.addressOf(0), 1u, bytes.size.toULong(), f) }
+        fclose(f)
+        if (n != bytes.size.toULong()) { remove(tmp); return false }
+        return rename(tmp, path) == 0
+    }
+
+    actual fun deleteFile(path: String) {
+        remove(path)
+    }
 
     @OptIn(ExperimentalForeignApi::class)
     actual fun freeCacheBytes(): Long = runCatching {

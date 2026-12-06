@@ -85,6 +85,9 @@ object TdClient {
 
     private fun clientId(): Int = synchronized(lock) { clients[activeProfile()] ?: -1 }
 
+    /** A file kept next to the active profile's Telegram session (the local index), and whose it is. */
+    internal fun profileFile(name: String): Pair<Int, String> = activeProfile().let { p -> p to TgPlatform.databaseDir(p) + "/" + name }
+
     /** True when the active profile has signed in to Telegram on this device before. */
     fun hasSession(): Boolean = TelegramConfig.API_ID != 0 &&
         TgPlatform.fileExists(TgPlatform.databaseDir(activeProfile()) + "/td.binlog") && available()
