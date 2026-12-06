@@ -66,6 +66,7 @@ object ServerRepository {
 
     fun onProfileChanged() {
         load(ProfileRepository.activeProfileId)
+        com.nuvio.app.features.telegram.TdClient.onProfileChanged() // AsafNuvio: each profile has its own Telegram
     }
 
     fun profileDeviceId(clientId: String): String =
@@ -301,7 +302,10 @@ object ServerRepository {
         return ServerSyncSnapshot(
             profileId = profileId,
             version = localVersion,
-            servers = _uiState.value.connections.mapNotNull { connection ->
+            servers = _uiState.value.connections
+                // AsafNuvio: a Telegram session is this device's; it never goes to the account.
+                .filterNot { it.providerId == com.nuvio.app.features.telegram.TelegramServerProvider.ID }
+                .mapNotNull { connection ->
                 token(connection.credentialRef)
                     ?.let { token -> provider(connection)?.tokenForAccount(token) ?: token }
                     ?.takeIf { it.length <= MAX_ACCOUNT_TOKEN_LENGTH }
@@ -440,7 +444,8 @@ object ServerRepository {
 
     private fun mergeLibraries(previous: List<ServerLibrary>, current: List<ServerLibrary>): List<ServerLibrary> {
         val selection = previous.associate { it.id to it.selected }
-        return current.map { library -> library.copy(selected = selection[library.id] ?: true) }
+        // AsafNuvio: a new library starts as its server says (Telegram: off; the others: on, as before).
+        return current.map { library -> library.copy(selected = selection[library.id] ?: library.selected) }
     }
 
     private const val MAX_ACCOUNT_TOKEN_LENGTH = 1024

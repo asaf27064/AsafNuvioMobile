@@ -191,9 +191,26 @@ private fun MediaServerSettingsBody(
                 color = tokens.colors.textMuted,
                 modifier = Modifier.padding(bottom = NuvioTokens.Space.s10),
             )
-            if (connection.libraries.isNotEmpty()) {
+            // AsafNuvio: Telegram can hold hundreds of groups and channels: a search, select all / clear all, chosen first.
+            val telegram = connection.providerId == com.nuvio.app.features.telegram.TelegramServerProvider.ID
+            var libraryQuery by remember(connection.id) { mutableStateOf("") }
+            val shownLibraries = if (!telegram) connection.libraries else connection.libraries
+                .filter { libraryQuery.isBlank() || it.name.contains(libraryQuery.trim(), ignoreCase = true) }
+                .sortedWith(compareByDescending<com.nuvio.app.features.servers.ServerLibrary> { it.selected }.thenBy { it.name.lowercase() })
+            if (telegram && connection.libraries.isNotEmpty()) {
+                TelegramLibraryTools(
+                    query = libraryQuery,
+                    onQuery = { libraryQuery = it },
+                    selected = connection.libraries.count { it.selected },
+                    total = connection.libraries.size,
+                    enabled = connection.enabled,
+                    onSelectAll = { shownLibraries.filterNot { it.selected }.forEach { ServerRepository.setLibrarySelected(connection.id, it.id, true) } },
+                    onClearAll = { shownLibraries.filter { it.selected }.forEach { ServerRepository.setLibrarySelected(connection.id, it.id, false) } },
+                )
+            }
+            if (shownLibraries.isNotEmpty()) {
                 SettingsGroup(isTablet = isTablet) {
-                    connection.libraries.forEachIndexed { index, library ->
+                    shownLibraries.forEachIndexed { index, library ->
                         if (index > 0) SettingsGroupDivider(isTablet = isTablet)
                         SettingsSwitchRow(
                             title = library.name,

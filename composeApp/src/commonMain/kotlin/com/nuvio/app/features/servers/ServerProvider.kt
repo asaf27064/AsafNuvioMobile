@@ -122,7 +122,11 @@ fun ServerProvider.supports(capability: ServerCapability): Boolean = capability 
 private fun unsupported(): Nothing = throw ServerException(ServerFailure.UNSUPPORTED)
 
 internal object ServerProviders {
-    internal val registered: MutableList<ServerProvider> = mutableListOf(JellyfinProvider(), EmbyProvider(), PlexProvider(), SiloProvider())
+    internal val registered: MutableList<ServerProvider> = mutableListOf(
+        JellyfinProvider(), EmbyProvider(), PlexProvider(), SiloProvider(),
+        // AsafNuvio: the viewer's Telegram groups and channels (this device only, never uploaded to the account).
+        com.nuvio.app.features.telegram.TelegramServerProvider(),
+    )
 
     fun forId(id: String?): ServerProvider? = registered.firstOrNull { it.id == id }
 }

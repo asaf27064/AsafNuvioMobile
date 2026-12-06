@@ -37,3 +37,6 @@ iosApp/Configuration/DeviceSigning.local.json
 
 # Local MPVKit iOS build environment (sparse APFS image, see MPVKit docs)
 .mpvkit-build.sparseimage
+
+# AsafNuvio: native libraries fetched by the build (TDLib), never committed
+composeApp/src/full/jniLibs/

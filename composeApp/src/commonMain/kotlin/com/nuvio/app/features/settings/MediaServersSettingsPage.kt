@@ -28,6 +28,7 @@ import com.nuvio.app.features.servers.ServerRepository
 import com.nuvio.app.features.servers.plex.PlexProvider
 import com.nuvio.app.features.servers.silo.SiloProvider
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.asafnuvio_tg_add_description
 import nuvio.composeapp.generated.resources.emby_logo
 import nuvio.composeapp.generated.resources.jellyfin_logo
 import nuvio.composeapp.generated.resources.plex_add_description
@@ -88,7 +89,10 @@ internal fun LazyListScope.mediaServersSettingsContent(
             isTablet = isTablet,
         ) {
             SettingsGroup(isTablet = isTablet) {
-                ServerProviders.registered.forEachIndexed { index, provider ->
+                // AsafNuvio: Telegram only where this build carries it.
+                ServerProviders.registered.filter {
+                    it.id != com.nuvio.app.features.telegram.TelegramServerProvider.ID || com.nuvio.app.features.telegram.TdClient.available()
+                }.forEachIndexed { index, provider ->
                     if (index > 0) SettingsGroupDivider(isTablet = isTablet)
                     SettingsNavigationRow(
                         title = provider.displayName,
@@ -132,6 +136,7 @@ private fun ServerProvider.logo(): Painter? = when (id) {
 private fun ServerProvider.addDescription(): String = when (id) {
     PlexProvider.ID -> stringResource(Res.string.plex_add_description)
     SiloProvider.ID -> stringResource(Res.string.silo_add_description)
+    com.nuvio.app.features.telegram.TelegramServerProvider.ID -> stringResource(Res.string.asafnuvio_tg_add_description)
     else -> stringResource(Res.string.servers_add_description, displayName)
 }
 

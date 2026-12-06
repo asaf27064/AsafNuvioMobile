@@ -1,0 +1,6 @@
+# AsafNuvio: Telegram's TDLib (JSON interface) on iPhone, from Swiftgram/TDLibFramework (MIT), fetched and checked by
+# scripts/prepare-ios-dependencies.sh. TDLib itself is under the Boost Software License 1.0.
+headers = td/telegram/td_json_client.h
+package = com.nuvio.app.features.telegram.tdjson
+staticLibraries = libTDLibFramework.a
+linkerOpts = -lz -lc++

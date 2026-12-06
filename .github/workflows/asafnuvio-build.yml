@@ -69,7 +69,21 @@ jobs:
             echo "NUVIO_RELEASE_STORE_PASSWORD=${RELEASE_STORE_PASSWORD}"
           } >> local.properties
           sed -i -E "s/^CURRENT_PROJECT_VERSION=.*/CURRENT_PROJECT_VERSION=${{ needs.version.outputs.code }}/" iosApp/Configuration/Version.xcconfig
+      - name: TDLib (prebuilt libtdjson, pinned)
+        run: |
+          set -euo pipefail
+          # Telegram's TDLib 1.8.65 built for Android by up9cloud/android-libtdjson (MIT), the same file as AsafNuvio TV.
+          curl -sSL -o "${RUNNER_TEMP}/tdlib.tar.gz" https://github.com/up9cloud/android-libtdjson/releases/download/v1.8.65/jniLibs.tar.gz
+          echo "eb777d3e7baedeb02871c691b2090daa1bc51baf9215a81bc55bf54edb76df2b  ${RUNNER_TEMP}/tdlib.tar.gz" | sha256sum -c -
+          tar xzf "${RUNNER_TEMP}/tdlib.tar.gz" -C "${RUNNER_TEMP}"
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            mkdir -p "composeApp/src/full/jniLibs/${abi}"
+            cp "${RUNNER_TEMP}/jniLibs/${abi}/libtdjson.so" "composeApp/src/full/jniLibs/${abi}/"
+          done
       - name: Build
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: ./gradlew :androidApp:assembleFullRelease -Pnuvio.app.versionName="${{ needs.version.outputs.name }}" --stacktrace
       - uses: actions/upload-artifact@v4
         with:
@@ -109,7 +123,16 @@ jobs:
           sed -i '' -E "s/^CURRENT_PROJECT_VERSION=.*/CURRENT_PROJECT_VERSION=${{ needs.version.outputs.code }}/" iosApp/Configuration/Version.xcconfig
       - name: iOS dependencies
         run: ./scripts/prepare-ios-dependencies.sh
+      - name: Kotlin for iPhone (shared code and TDLib, before Xcode)
+        env:
+          NUVIO_IOS_DISTRIBUTION: full
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: ./gradlew :composeApp:compileKotlinIosArm64 --stacktrace
       - name: Build the unsigned IPA
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: ./scripts/build-ios-ipa.sh "${{ needs.version.outputs.name }}"
       - uses: actions/upload-artifact@v4
         with:

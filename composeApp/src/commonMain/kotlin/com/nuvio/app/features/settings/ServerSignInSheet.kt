@@ -88,6 +88,11 @@ internal fun ServerSignInSheet(
             SiloSignInSheet(provider = provider, address = request.address, onConnected = onConnected, onDismiss = onDismiss)
             return
         }
+        // AsafNuvio: the viewer's own Telegram account.
+        is com.nuvio.app.features.telegram.TelegramServerProvider -> {
+            TelegramSignInSheet(provider = provider, onConnected = onConnected, onDismiss = onDismiss)
+            return
+        }
         else -> Unit
     }
     val tokens = MaterialTheme.nuvio

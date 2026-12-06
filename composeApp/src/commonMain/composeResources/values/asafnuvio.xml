@@ -1,0 +1,32 @@
+<!-- AsafNuvio: texts of our own additions, kept apart from the official strings.xml so upstream merges stay clean. -->
+<resources>
+    <string name="asafnuvio_tg_add_description">Your groups and channels as rows, and Telegram as a source</string>
+    <string name="asafnuvio_tg_sign_in_title">Telegram</string>
+    <string name="asafnuvio_tg_sign_in_subtitle">Sign in with your own Telegram account. The sign-in stays on this device only.</string>
+    <string name="asafnuvio_tg_unavailable">Telegram is not available in this version.</string>
+    <string name="asafnuvio_tg_starting">Connecting to Telegram…</string>
+    <string name="asafnuvio_tg_phone">Phone number</string>
+    <string name="asafnuvio_tg_phone_hint">+972 50 123 4567</string>
+    <string name="asafnuvio_tg_send_code">Send me a code</string>
+    <string name="asafnuvio_tg_use_app">Sign in through the Telegram app on this phone</string>
+    <string name="asafnuvio_tg_confirm_in_app">Confirm the sign-in in the Telegram app that opened. If it did not open, tap the button.</string>
+    <string name="asafnuvio_tg_open_app">Open Telegram</string>
+    <string name="asafnuvio_tg_no_app">Telegram did not open. Sign in with your phone number instead.</string>
+    <string name="asafnuvio_tg_use_phone">Sign in with a phone number instead</string>
+    <string name="asafnuvio_tg_code">Code</string>
+    <string name="asafnuvio_tg_code_in_app">I sent the code to your Telegram app (%1$s).</string>
+    <string name="asafnuvio_tg_code_by_sms">I sent the code by SMS to %1$s.</string>
+    <string name="asafnuvio_tg_password">Two-step verification password</string>
+    <string name="asafnuvio_tg_password_hint">Hint: %1$s</string>
+    <string name="asafnuvio_tg_first_name">First name</string>
+    <string name="asafnuvio_tg_last_name">Last name</string>
+    <string name="asafnuvio_tg_new_account">This number has no Telegram account yet. Choose a name for it.</string>
+    <string name="asafnuvio_tg_continue">Continue</string>
+    <string name="asafnuvio_tg_start_over">Start over</string>
+    <string name="asafnuvio_tg_blocked">Telegram needs one more step that only its own app can do. Open Telegram, finish signing in there, then try again.</string>
+    <string name="asafnuvio_tg_connected">Connected as %1$s. Now choose which groups and channels appear on Home.</string>
+    <string name="asafnuvio_tg_search_groups">Search groups and channels</string>
+    <string name="asafnuvio_tg_select_all">Select all</string>
+    <string name="asafnuvio_tg_clear_all">Clear all</string>
+    <string name="asafnuvio_tg_count">%1$d of %2$d on Home</string>
+</resources>

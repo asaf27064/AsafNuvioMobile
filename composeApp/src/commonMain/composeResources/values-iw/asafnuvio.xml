@@ -1,0 +1,33 @@
+<!-- AsafNuvio: texts of our own additions, kept apart from the official strings.xml so upstream merges stay clean.
+     Hebrew: values-he (iOS) and values-iw (Android) hold the same file. -->
+<resources>
+    <string name="asafnuvio_tg_add_description">הקבוצות והערוצים שלך כשורות, וטלגרם כמקור צפייה</string>
+    <string name="asafnuvio_tg_sign_in_title">טלגרם</string>
+    <string name="asafnuvio_tg_sign_in_subtitle">התחברות עם חשבון הטלגרם שלך. החיבור נשמר רק במכשיר הזה.</string>
+    <string name="asafnuvio_tg_unavailable">טלגרם לא זמין בגרסה הזו.</string>
+    <string name="asafnuvio_tg_starting">מתחבר לטלגרם…</string>
+    <string name="asafnuvio_tg_phone">מספר טלפון</string>
+    <string name="asafnuvio_tg_phone_hint">+972 50 123 4567</string>
+    <string name="asafnuvio_tg_send_code">שלחו לי קוד</string>
+    <string name="asafnuvio_tg_use_app">התחברות דרך אפליקציית טלגרם בטלפון הזה</string>
+    <string name="asafnuvio_tg_confirm_in_app">אשרו את הכניסה באפליקציית טלגרם שנפתחה. אם היא לא נפתחה, לחצו על הכפתור.</string>
+    <string name="asafnuvio_tg_open_app">פתיחת טלגרם</string>
+    <string name="asafnuvio_tg_no_app">טלגרם לא נפתח. אפשר להתחבר עם מספר טלפון במקום.</string>
+    <string name="asafnuvio_tg_use_phone">התחברות עם מספר טלפון במקום</string>
+    <string name="asafnuvio_tg_code">קוד</string>
+    <string name="asafnuvio_tg_code_in_app">הקוד נשלח לאפליקציית טלגרם שלך (%1$s).</string>
+    <string name="asafnuvio_tg_code_by_sms">הקוד נשלח ב-SMS למספר %1$s.</string>
+    <string name="asafnuvio_tg_password">סיסמת האימות הדו-שלבי</string>
+    <string name="asafnuvio_tg_password_hint">רמז: %1$s</string>
+    <string name="asafnuvio_tg_first_name">שם פרטי</string>
+    <string name="asafnuvio_tg_last_name">שם משפחה</string>
+    <string name="asafnuvio_tg_new_account">למספר הזה עוד אין חשבון טלגרם. בחרו לו שם.</string>
+    <string name="asafnuvio_tg_continue">המשך</string>
+    <string name="asafnuvio_tg_start_over">התחלה מחדש</string>
+    <string name="asafnuvio_tg_blocked">טלגרם מבקש עוד שלב שאפשר לעשות רק באפליקציה שלו. פתחו את טלגרם, סיימו שם את ההתחברות ונסו שוב.</string>
+    <string name="asafnuvio_tg_connected">מחובר בתור %1$s. עכשיו בוחרים אילו קבוצות וערוצים יופיעו בבית.</string>
+    <string name="asafnuvio_tg_search_groups">חיפוש קבוצות וערוצים</string>
+    <string name="asafnuvio_tg_select_all">בחירת הכל</string>
+    <string name="asafnuvio_tg_clear_all">ניקוי הכל</string>
+    <string name="asafnuvio_tg_count">%1$d מתוך %2$d בבית</string>
+</resources>

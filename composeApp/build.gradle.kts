@@ -51,6 +51,13 @@ abstract class GenerateRuntimeConfigsTask : DefaultTask() {
     @get:Input
     abstract val tmdbApiKey: Property<String>
 
+    // AsafNuvio: Telegram (TDLib) app credentials, from the CI secrets TELEGRAM_API_ID / TELEGRAM_API_HASH only.
+    @get:Input
+    abstract val telegramApiId: Property<String>
+
+    @get:Input
+    abstract val telegramApiHash: Property<String>
+
     @TaskAction
     fun generate() {
         val props = Properties()
@@ -94,6 +101,22 @@ abstract class GenerateRuntimeConfigsTask : DefaultTask() {
                 |
                 |object TmdbConfig {
                 |    const val API_KEY = "${tmdbApiKey.get()}"
+                |}
+                """.trimMargin()
+            )
+        }
+
+        outDir.resolve("com/nuvio/app/features/telegram").apply {
+            mkdirs()
+            val apiId = telegramApiId.get().trim().takeIf { it.matches(Regex("[0-9]{1,10}")) } ?: "0"
+            val apiHash = telegramApiHash.get().trim().takeIf { it.matches(Regex("[0-9a-fA-F]{32}")) }.orEmpty()
+            resolve("TelegramConfig.kt").writeText(
+                """
+                |package com.nuvio.app.features.telegram
+                |
+                |internal object TelegramConfig {
+                |    const val API_ID = $apiId
+                |    const val API_HASH = "$apiHash"
                 |}
                 """.trimMargin()
             )
@@ -263,6 +286,8 @@ val iosDistributionSourceDir = if (iosDistribution == "full") {
 }
 val iosFrameworkBundleId = "com.nuvio.media"
 val nuvioEngineAppleFramework = rootProject.file("../nuvio-engine/platform/apple/NuvioEngine.xcframework")
+// AsafNuvio: Telegram's TDLib for iPhone, unpacked by scripts/prepare-ios-dependencies.sh (slice/include + slice/lib).
+val tdlibAppleDirectory = rootProject.file("../tdlib-apple")
 val fullCommonSourceDir = project.file("src/fullCommonMain/kotlin")
 val generatedRuntimeConfigDir = layout.buildDirectory.dir("generated/runtime-config/kotlin")
 val requestedGradleTasks = gradle.startParameter.taskNames.map { taskName ->
@@ -330,6 +355,8 @@ val generateRuntimeConfigs = tasks.register<GenerateRuntimeConfigsTask>("generat
     supabaseFallbackUrl.set(runtimeConfigValue("NUVIO_SUPABASE_FALLBACK_URL"))
     sentryDsn.set(runtimeConfigValue("SENTRY_DSN"))
     tmdbApiKey.set(runtimeConfigValue("TMDB_API_KEY"))
+    telegramApiId.set(runtimeConfigValue("TELEGRAM_API_ID"))
+    telegramApiHash.set(runtimeConfigValue("TELEGRAM_API_HASH"))
     sentryEnvironment.set(
         when {
             requestedGradleTasks.any { "benchmark" in it } -> "benchmark"
@@ -425,6 +452,15 @@ kotlin {
                     compilerOpts("-I${project.projectDir}/src/nativeInterop/cinterop")
                 }
                 if (iosDistribution == "full") {
+                    val tdlibSlice = tdlibAppleDirectory.resolve(if (iosTarget.name == "iosArm64") "ios-arm64" else "ios-simulator")
+                    check(tdlibSlice.resolve("lib/libTDLibFramework.a").isFile) {
+                        "Fetch TDLib for iPhone (scripts/prepare-ios-dependencies.sh) before compiling iOS Full."
+                    }
+                    create("tdjson") {
+                        defFile(project.file("src/nativeInterop/cinterop/tdjson.def"))
+                        compilerOpts("-I${tdlibSlice.resolve("include").absolutePath}")
+                        extraOpts("-libraryPath", tdlibSlice.resolve("lib").absolutePath)
+                    }
                     check(nuvioEngineSliceDirectory.resolve("libCNuvioEngine.a").isFile) {
                         "Build the local Nuvio Engine Apple XCFramework before compiling iOS Full."
                     }
@@ -459,6 +495,7 @@ kotlin {
             if (iosDistribution == "full") {
                 linkerOpts(
                     "-lc++",
+                    "-lz", // AsafNuvio: TDLib
                     "-framework", "Security",
                     "-framework", "SystemConfiguration",
                     "-framework", "CoreFoundation",
@@ -567,6 +604,8 @@ kotlin {
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.kotlinx.atomicfu)
+            // AsafNuvio: the local server that hands Telegram files to the player (shared by Android and iPhone).
+            implementation("io.ktor:ktor-network:${libs.versions.ktor.get()}")
             implementation(libs.kmpalette.core)
             implementation(libs.androidx.navigation3.ui)
             implementation(libs.kermit)

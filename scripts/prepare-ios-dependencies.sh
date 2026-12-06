@@ -12,6 +12,40 @@ if [[ ! -f "${repository_root}/MPVKit/Package.swift" ]]; then
     git -C "${repository_root}" submodule update --init --depth 1 MPVKit
 fi
 
+# AsafNuvio: Telegram's TDLib for iPhone, prebuilt by Swiftgram/TDLibFramework (MIT; TDLib is Boost 1.0). Its
+# published checksum is pinned. Only the iPhone and simulator slices are kept: slice/lib/libTDLibFramework.a (the
+# static framework's archive) and slice/include/td/telegram/*.h, as composeApp/build.gradle.kts expects them.
+tdlib_version=1.8.71-96f502d3
+tdlib_checksum=f5e7e8f6345ede186ceaf7881cc4f06955d3344e819e76f4179a142d2a7eb131
+tdlib_root="${TDLIB_APPLE_ROOT:-${repository_root}/../tdlib-apple}"
+if [[ ! -f "${tdlib_root}/ios-arm64/lib/libTDLibFramework.a" || ! -f "${tdlib_root}/ios-simulator/lib/libTDLibFramework.a" ]]; then
+    tdlib_temp="$(mktemp -d "${TMPDIR:-/tmp}/tdlib-apple.XXXXXX")"
+    curl --fail --location --retry 5 --retry-all-errors --silent --show-error         --output "${tdlib_temp}/TDLibFramework.zip"         "https://github.com/Swiftgram/TDLibFramework/releases/download/${tdlib_version}/TDLibFramework.zip"
+    if [[ "$(shasum -a 256 "${tdlib_temp}/TDLibFramework.zip" | awk '{print $1}')" != "${tdlib_checksum}" ]]; then
+        echo "TDLibFramework checksum mismatch." >&2
+        exit 1
+    fi
+    unzip -q "${tdlib_temp}/TDLibFramework.zip" '*/ios-arm64*' -d "${tdlib_temp}/x"
+    for slice_dir in $(find "${tdlib_temp}/x" -type d -path '*.xcframework/ios-arm64*' -maxdepth 3); do
+        case "$(basename "${slice_dir}")" in
+            ios-arm64) target=ios-arm64 ;;
+            *-simulator) target=ios-simulator ;;
+            *) continue ;;
+        esac
+        framework="${slice_dir}/TDLibFramework.framework"
+        mkdir -p "${tdlib_root}/${target}/lib" "${tdlib_root}/${target}/include/td/telegram"
+        cp "${framework}/TDLibFramework" "${tdlib_root}/${target}/lib/libTDLibFramework.a"
+        cp "${framework}/Headers/td_json_client.h" "${framework}/Headers/tdjson_export.h" "${tdlib_root}/${target}/include/td/telegram/"
+    done
+    rm -rf "${tdlib_temp}"
+    for target in ios-arm64 ios-simulator; do
+        if [[ ! -f "${tdlib_root}/${target}/lib/libTDLibFramework.a" ]]; then
+            echo "TDLibFramework has no ${target} slice." >&2
+            exit 1
+        fi
+    done
+fi
+
 if [[ -f "${engine_framework}/Info.plist" ]]; then
     exit 0
 fi

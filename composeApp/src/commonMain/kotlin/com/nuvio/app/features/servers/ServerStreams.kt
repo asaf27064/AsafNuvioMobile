@@ -36,6 +36,8 @@ internal object ServerStreams {
 
     fun canServe(type: String, videoId: String): Boolean {
         ServerItemRef.parse(videoId)?.let { ref -> return ServerRepository.connection(ref.connectionId)?.enabled == true }
+        // AsafNuvio: a device signed in to Telegram searches it on play.
+        if (com.nuvio.app.features.telegram.TdClient.hasSession() && (videoId.startsWith("tt") || videoId.startsWith("tmdb:"))) return true
         val connections = ServerRepository.enabledConnections().ifEmpty { return false }
         val request = ServerMatcher.shared.request(type, videoId, season = null, episode = null) ?: return false
         return connections.any { ServerMatcher.shared.supports(it, request.kind) }
@@ -54,15 +56,17 @@ internal object ServerStreams {
             val connection = ServerRepository.connection(ref.connectionId) ?: return emptyList()
             return listOf(source(connection, preferred = true) { candidates(ref) })
         }
-        val connections = ServerRepository.enabledConnections().ifEmpty { return emptyList() }
-        val request = ServerMatcher.shared.request(type, videoId, season, episode) ?: return emptyList()
+        // AsafNuvio: the viewer's own Telegram, searched by the title's names.
+        val telegram = com.nuvio.app.features.telegram.TelegramStreams.sources(type, videoId, season, episode)
+        val connections = ServerRepository.enabledConnections().ifEmpty { return telegram }
+        val request = ServerMatcher.shared.request(type, videoId, season, episode) ?: return telegram
         return connections
             .filter { ServerMatcher.shared.supports(it, request.kind) }
             .map { connection ->
                 source(connection, preferred = connection.useCatalogMetadata) {
                     ServerMatcher.shared.match(connection, request, forceRefresh).flatMap { candidates(it) }
                 }
-            }
+            } + telegram
     }
 
     private fun source(
