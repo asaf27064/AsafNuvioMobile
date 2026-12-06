@@ -133,6 +133,9 @@ jobs:
           set -euo pipefail
           printf '%s' "${LOCAL_PROPERTIES_BASE64}" | base64 --decode > local.properties
           sed -i '' -E "s/^CURRENT_PROJECT_VERSION=.*/CURRENT_PROJECT_VERSION=${{ needs.version.outputs.code }}/" iosApp/Configuration/Version.xcconfig
+          # The iPhone shows the plain version number (iOS wants digits and dots); ours is "<that>-an.<run>".
+          name="${{ needs.version.outputs.name }}"
+          sed -i '' -E "s/^MARKETING_VERSION=.*/MARKETING_VERSION=${name%%-an.*}/" iosApp/Configuration/Version.xcconfig
       - name: iOS dependencies
         run: ./scripts/prepare-ios-dependencies.sh
       - name: Kotlin for iPhone (shared code and TDLib, before Xcode)

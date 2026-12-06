@@ -63,7 +63,7 @@ if [[ ! -d "${app_path}" ]]; then
 fi
 
 built_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${app_path}/Info.plist")"
-if [[ "${built_version}" != "${version}" ]]; then
+if [[ "${built_version}" != "${version}" && "${built_version}" != "${version%%-an.*}" ]]; then # AsafNuvio: "1.1.0" for "1.1.0-an.N"
     echo "Built iOS version ${built_version} does not match ${version}." >&2
     exit 1
 fi
