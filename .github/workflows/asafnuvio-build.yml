@@ -168,7 +168,12 @@ jobs:
           set -euo pipefail
           name="${{ needs.version.outputs.name }}"
           files=(out/android/*.apk)
-          if ls out/ios/*.ipa >/dev/null 2>&1; then files+=(out/ios/*.ipa); else echo "No iPhone file in this build."; fi
+          # The iPhone file twice: under its versioned name, and as AsafNuvio.ipa, so the site's /phoneapp/ipa link
+          # (releases/latest/download/AsafNuvio.ipa) never changes.
+          if ls out/ios/*.ipa >/dev/null 2>&1; then
+            ipa=$(ls out/ios/*.ipa | head -1); cp "$ipa" out/AsafNuvio.ipa
+            files+=(out/ios/*.ipa out/AsafNuvio.ipa)
+          else echo "No iPhone file in this build."; fi
           gh release create "v${name}" "${files[@]}" --repo "${GITHUB_REPOSITORY}" \
             --title "AsafNuvio ${name}" --latest \
             --notes "AsafNuvio ${name} for phones and iPhone, based on Nuvio ${{ needs.version.outputs.base }} (NuvioMedia/NuvioMobile). The iPhone file is unsigned: install it with Sideloadly or AltStore."
