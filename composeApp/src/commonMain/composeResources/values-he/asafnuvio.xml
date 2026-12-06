@@ -30,4 +30,12 @@
     <string name="asafnuvio_tg_clear_all">ניקוי הכל</string>
     <string name="asafnuvio_tg_count">%1$d מתוך %2$d בבית</string>
     <string name="theme_asafnuvio">AsafNuvio</string>
+    <string name="asafnuvio_sub_match">התאמה %1$s</string>
+    <string name="asafnuvio_ai_progress">🤖 תרגום AI: %1$s מוכן</string>
+    <string name="asafnuvio_ai_queued">🤖 תרגום AI: ממתין בתור</string>
+    <string name="asafnuvio_ai_done">🤖 תרגום AI מוכן ✓</string>
+    <string name="asafnuvio_sub_chosen">נבחרה כתובית: %1$s</string>
+    <string name="asafnuvio_sub_chosen_ai">נבחרה כתובית: 🤖 תרגום AI של AsafNuvio</string>
+    <string name="asafnuvio_sub_builtin">מובנית בקובץ</string>
+    <string name="asafnuvio_sub_none">לא נבחרה כתובית</string>
 </resources>

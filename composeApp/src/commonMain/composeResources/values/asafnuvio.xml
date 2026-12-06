@@ -29,4 +29,12 @@
     <string name="asafnuvio_tg_clear_all">Clear all</string>
     <string name="asafnuvio_tg_count">%1$d of %2$d on Home</string>
     <string name="theme_asafnuvio">AsafNuvio</string>
+    <string name="asafnuvio_sub_match">Match %1$s</string>
+    <string name="asafnuvio_ai_progress">🤖 AI translation: %1$s ready</string>
+    <string name="asafnuvio_ai_queued">🤖 AI translation: waiting in line</string>
+    <string name="asafnuvio_ai_done">🤖 AI translation ready ✓</string>
+    <string name="asafnuvio_sub_chosen">Subtitle chosen: %1$s</string>
+    <string name="asafnuvio_sub_chosen_ai">Subtitle chosen: 🤖 AsafNuvio AI translation</string>
+    <string name="asafnuvio_sub_builtin">built into the file</string>
+    <string name="asafnuvio_sub_none">No subtitle chosen</string>
 </resources>

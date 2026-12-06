@@ -327,6 +327,12 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
                 p2pRebufferProgress = p2pRebufferProgress,
                 folded = fold != null,
             )
+            // AsafNuvio: the AI translation's progress, and which subtitle was chosen at an episode's start.
+            AsafNuvioSubtitleNotices(
+                modifier = Modifier
+                    .align(androidx.compose.ui.Alignment.TopEnd)
+                    .padding(top = 24.dp, end = 24.dp),
+            )
         }
     }
     Box(modifier = panelModifier) {

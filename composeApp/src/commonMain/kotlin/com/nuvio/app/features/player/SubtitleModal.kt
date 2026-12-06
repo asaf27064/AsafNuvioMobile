@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.withDuplicateSafeLazyKeys
 import nuvio.composeapp.generated.resources.Res
@@ -87,6 +88,7 @@ fun SubtitleModal(
     modifier: Modifier = Modifier,
     supportsAssStyleCustomization: Boolean = false,
 ) {
+    val asafNuvioScope = androidx.compose.runtime.rememberCoroutineScope() // AsafNuvio: the AI tap
     val effectiveSelectedAddonSubtitle = selectedAddonSubtitle
         ?: addonSubtitles.findSelectedAddon(selectedAddonSubtitleId)
     val playbackLanguageKey = selectedSubtitleLanguageKey(
@@ -275,7 +277,15 @@ fun SubtitleModal(
                                                     }
 
                                                     is SubtitleSelectionOption.Addon -> {
-                                                        onAddonSubtitleSelected(option.subtitle)
+                                                        // AsafNuvio: a tapped AI row tells the site about the tap first (no second pick).
+                                                        if (AsafNuvioSubs.isAiRow(option.subtitle.url)) {
+                                                            asafNuvioScope.launch {
+                                                                AsafNuvioSubs.tapped(option.subtitle.url)
+                                                                onAddonSubtitleSelected(option.subtitle)
+                                                            }
+                                                        } else {
+                                                            onAddonSubtitleSelected(option.subtitle)
+                                                        }
                                                     }
                                                 }
                                             },
@@ -414,6 +424,7 @@ private fun SubtitleOptionRow(
     val title: String
     val metadata: String?
     val formatBadge: SubtitleFormatBadge?
+    var asafNuvioMatch: Int? = null
 
     when (option) {
         is SubtitleSelectionOption.BuiltIn -> {
@@ -435,7 +446,10 @@ private fun SubtitleOptionRow(
             formatBadge = option.subtitle.formatBadge
             sourceLabel = option.subtitle.addonName ?: stringResource(Res.string.addon_title)
             title = option.subtitle.title ?: languageLabelForCode(option.subtitle.language)
-            metadata = (option.subtitle.label ?: option.subtitle.display).takeIf { it.isNotBlank() && it != title }
+            // AsafNuvio: the match percentage as a badge, out of the row's text.
+            val raw = (option.subtitle.label ?: option.subtitle.display).takeIf { it.isNotBlank() && it != title }
+            asafNuvioMatch = AsafNuvioSubs.matchPercent(raw)
+            metadata = if (asafNuvioMatch != null) AsafNuvioSubs.withoutPercent(raw) else raw
         }
     }
 
@@ -462,6 +476,7 @@ private fun SubtitleOptionRow(
                     selected = selected,
                     modifier = Modifier.weight(1f, fill = false),
                 )
+                asafNuvioMatch?.let { AsafNuvioMatchBadge(it) }
                 (option as? SubtitleSelectionOption.Addon)?.let {
                     AutoSyncedChip(it.subtitle.url, selected) // AutoSync hook
                 }
