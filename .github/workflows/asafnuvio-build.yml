@@ -143,7 +143,8 @@ jobs:
           name="${{ needs.version.outputs.name }}"
           sed -i '' -E "s/^MARKETING_VERSION=.*/MARKETING_VERSION=${name%%-an.*}/" iosApp/Configuration/Version.xcconfig
           # Enhanced's iPhone release settings (its own workflow, profile skip-both): the heavy Kotlin/Native link
-          # phases off (and escape analysis, whose call graph alone ran out of memory there), the compiler outside the
+          # phases off (and escape analysis and dead-code elimination, whose call graphs alone ran out of memory there:
+          # the app file is somewhat bigger), the compiler outside the
           # daemon, memory that fits GitHub's Mac (about 7 GB). The development
           # values in gradle.properties (12-16 GB) made the larger Enhanced link die on this machine without a log.
           {
@@ -152,7 +153,7 @@ jobs:
             echo "kotlin.daemon.jvmargs=-Xmx768M"
             echo "kotlin.native.jvmArgs=-Xmx5632M -XX:+UseG1GC"
             echo "kotlin.native.disableCompilerDaemon=true"
-            echo "nuvio.ios.releaseDisablePhases=DevirtualizationAnalysis,Devirtualization,RemoveRedundantCallsToStaticInitializersPhase,EscapeAnalysis"
+            echo "nuvio.ios.releaseDisablePhases=DevirtualizationAnalysis,Devirtualization,RemoveRedundantCallsToStaticInitializersPhase,EscapeAnalysis,DCEPhase"
           } >> gradle.properties
       - name: iOS dependencies
         run: ./scripts/prepare-ios-dependencies.sh
