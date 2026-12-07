@@ -34,6 +34,7 @@ import coil3.size.Precision
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private const val BackdropDecodeSize = 320
 internal val LocalOnBackdrop = staticCompositionLocalOf { false }
 
 @Composable
@@ -60,7 +61,7 @@ internal fun rememberArtworkBackdrop(imageUrl: String?, enabled: Boolean = true)
         if (!enabled || imageUrl.isNullOrBlank() || image != null) return@LaunchedEffect
         val request = ImageRequest.Builder(context)
             .data(imageUrl)
-            .size(128)
+            .size(BackdropDecodeSize)
             .precision(Precision.EXACT)
             .build()
         val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult
@@ -81,6 +82,9 @@ internal fun ArtworkBackdrop(
     image: ImageBitmap?,
     modifier: Modifier = Modifier,
     alignment: Alignment = Alignment.Center,
+    // Fork: callers pass their own scrim so the cinematic look can be tuned per screen
+    // without touching the shared component (upstream's default stays as-is).
+    scrim: Brush = backdropScrim,
 ) {
     Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Crossfade(
@@ -98,7 +102,7 @@ internal fun ArtworkBackdrop(
                 )
             }
         }
-        Box(Modifier.fillMaxSize().background(backdropScrim))
+        Box(Modifier.fillMaxSize().background(scrim))
     }
 }
 
@@ -129,7 +133,7 @@ internal expect fun prepareArtworkBackdrop(image: coil3.Image): ImageBitmap
 internal fun blurBackdropPixels(pixels: IntArray, width: Int, height: Int) {
     require(width > 0 && height > 0 && pixels.size == width * height)
     val scratch = IntArray(pixels.size)
-    val radius = (minOf(width, height) / 12).coerceAtLeast(2)
+     val radius = (minOf(width, height) / 36).coerceAtLeast(2)
     repeat(3) {
         blurBackdropPass(pixels, scratch, width, height, radius, horizontal = true)
         blurBackdropPass(scratch, pixels, width, height, radius, horizontal = false)

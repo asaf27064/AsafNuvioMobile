@@ -1,5 +1,12 @@
 package com.nuvio.app.core.ui
 
+import androidx.compose.ui.layout.layout
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.Stable
+import com.nuvio.app.core.ui.background.appBackgroundCover
+import com.nuvio.app.core.ui.background.appGlassBackdrop
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
@@ -55,6 +62,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -73,36 +81,76 @@ import kotlinx.coroutines.flow.asStateFlow
 import com.nuvio.app.navigation.LocalNativeNavigationBarHidden
 import com.nuvio.app.navigation.LocalUseNativeNavigation
 
+@Stable
+internal class NuvioScreenMetrics(val horizontalPadding: Dp) {
+    var hasPinnedHeader by mutableStateOf(false)
+}
+
+internal val LocalNuvioScreenMetrics = staticCompositionLocalOf<NuvioScreenMetrics?> { null }
+
+@Composable
+internal fun Modifier.nuvioScreenSideBleed(): Modifier {
+    val bleed = LocalNuvioScreenMetrics.current?.horizontalPadding ?: return this
+    if (bleed <= NuvioTokens.Space.none) return this
+    return layout { measurable, constraints ->
+        val extra = (bleed * 2).roundToPx()
+        val placeable = measurable.measure(
+            constraints.copy(
+                minWidth = constraints.minWidth + extra,
+                maxWidth = constraints.maxWidth + extra,
+            ),
+        )
+        layout(placeable.width - extra, placeable.height) {
+            placeable.place(-extra / 2, 0)
+        }
+    }
+}
+
 @Composable
 fun NuvioScreen(
     modifier: Modifier = Modifier,
     horizontalPadding: Dp = MaterialTheme.nuvio.spacing.screenHorizontal,
     topPadding: Dp? = null,
     listState: LazyListState = rememberLazyListState(),
+    autoHidesNativeTabBar: Boolean = false,
     onReorder: ((fromKey: Any, toKey: Any) -> Boolean)? = null,
     content: LazyListScope.() -> Unit,
 ) {
+    NativeTabBarScrollEffect(listState = listState, enabled = autoHidesNativeTabBar)
     val tokens = MaterialTheme.nuvio
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    NuvioReorderableLazyColumn(
-        state = listState,
-        onReorder = onReorder,
-        itemSpacing = tokens.spacing.listGap,
-        modifier = modifier
-            .fillMaxSize()
-            .background(tokens.colors.background),
-        contentPadding = PaddingValues(
-            start = horizontalPadding,
-            top = topPadding ?: tokens.spacing.screenTop + statusBarTop + nuvioPlatformExtraTopPadding,
-            end = horizontalPadding,
-            bottom = nuvioSafeBottomPadding(tokens.spacing.screenBottom),
-        ).withVerticalBar(),
-        scrollThresholdPadding = PaddingValues(
-            top = statusBarTop + nuvioPlatformExtraTopPadding + NuvioTokens.Space.s64,
-            bottom = nuvioSafeBottomPadding(0.dp),
-        ),
-        content = content,
-    )
+    val screenBackground = if (LocalDynamicArtworkBackgroundActive.current) {
+        Color.Transparent
+    } else {
+        tokens.colors.background
+    }
+    val metrics = remember(horizontalPadding) { NuvioScreenMetrics(horizontalPadding) }
+    val resolvedTopPadding = topPadding ?: if (metrics.hasPinnedHeader) {
+        NuvioTokens.Space.none
+    } else {
+        tokens.spacing.screenTop + statusBarTop + nuvioPlatformExtraTopPadding
+    }
+    CompositionLocalProvider(LocalNuvioScreenMetrics provides metrics) {
+        NuvioReorderableLazyColumn(
+            state = listState,
+            onReorder = onReorder,
+            itemSpacing = tokens.spacing.listGap,
+            modifier = modifier
+                .fillMaxSize()
+                .background(screenBackground),
+            contentPadding = PaddingValues(
+                start = horizontalPadding,
+                top = resolvedTopPadding,
+                end = horizontalPadding,
+                bottom = nuvioSafeBottomPadding(tokens.spacing.screenBottom),
+            ).withVerticalBar(),
+            scrollThresholdPadding = PaddingValues(
+                top = statusBarTop + nuvioPlatformExtraTopPadding + NuvioTokens.Space.s64,
+                bottom = nuvioSafeBottomPadding(0.dp),
+            ),
+            content = content,
+        )
+    }
 }
 
 internal fun Modifier.nuvioConsumePointerEvents(): Modifier =
@@ -124,7 +172,7 @@ fun NuvioSurfaceCard(
 ) {
     val tokens = MaterialTheme.nuvio
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().appGlassBackdrop(tokens.shapes.card),
         color = tokens.colors.surface,
         shape = tokens.shapes.card,
         tonalElevation = tonalElevation.dp,
@@ -144,6 +192,7 @@ fun NuvioScreenHeader(
     includeStatusBarPadding: Boolean = true,
     topPadding: Dp? = null,
     onBack: (() -> Unit)? = null,
+    coverAbove: Boolean = true,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val tokens = MaterialTheme.nuvio
@@ -163,18 +212,29 @@ fun NuvioScreenHeader(
         return
     }
     val resolvedTopPadding = topPadding ?: if (includeStatusBarPadding) statusBarTop else NuvioTokens.Space.none
+    val screenMetrics = LocalNuvioScreenMetrics.current
+    if (screenMetrics != null && includeStatusBarPadding && topPadding == null) {
+        DisposableEffect(screenMetrics) {
+            screenMetrics.hasPinnedHeader = true
+            onDispose { screenMetrics.hasPinnedHeader = false }
+        }
+    }
+    val sideBleed = screenMetrics?.horizontalPadding ?: NuvioTokens.Space.none
     Box(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .nuvioScreenSideBleed(),
     ) {
         Row(
             modifier = Modifier
                 .matchParentSize()
-                .background(tokens.colors.background)
+                .appBackgroundCover(tokens.colors.background, coverAbove = coverAbove)
                 .nuvioConsumePointerEvents(),
         ) {}
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = sideBleed)
                 .padding(top = resolvedTopPadding, bottom = NuvioTokens.Space.s4),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Bottom,
@@ -205,6 +265,12 @@ fun NuvioScreenHeader(
                         style = MaterialTheme.typography.displayLarge,
                         color = tokens.colors.textPrimary,
                         textAlign = TextAlign.Start,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        autoSize = TextAutoSize.StepBased(
+                            minFontSize = MaterialTheme.typography.displayLarge.fontSize * 0.6f,
+                            maxFontSize = MaterialTheme.typography.displayLarge.fontSize,
+                        ),
                     )
                 }
             }
@@ -286,8 +352,9 @@ fun NuvioBackButton(
     buttonSize: Dp = NuvioTokens.Space.s40,
     iconSize: Dp = NuvioTokens.Icon.md,
     contentDescription: String = stringResource(Res.string.action_back),
+    hiddenUnderNativeNavigation: Boolean = true,
 ) {
-    if (LocalUseNativeNavigation.current && !LocalNativeNavigationBarHidden.current) return
+    if (hiddenUnderNativeNavigation && LocalUseNativeNavigation.current && !LocalNativeNavigationBarHidden.current) return
 
     Box(
         modifier = modifier
@@ -314,17 +381,25 @@ fun NuvioPrimaryButton(
     onClick: () -> Unit = {},
 ) {
     val tokens = MaterialTheme.nuvio
+    val palette = MaterialTheme.themePalette
+    val containerBrush = if (enabled) {
+        palette.accentBrush()
+    } else {
+        palette.accentBrush(alpha = tokens.opacity.disabled)
+    }
     Button(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .height(NuvioTokens.Space.s48 + NuvioTokens.Space.s4),
+            .height(NuvioTokens.Space.s48 + NuvioTokens.Space.s4)
+            .clip(tokens.shapes.button)
+            .background(containerBrush),
         enabled = enabled,
         shape = tokens.shapes.button,
         colors = ButtonDefaults.buttonColors(
-            containerColor = tokens.colors.accent,
+            containerColor = Color.Transparent,
             contentColor = tokens.colors.onAccent,
-            disabledContainerColor = tokens.colors.accent.copy(alpha = tokens.opacity.disabled),
+            disabledContainerColor = Color.Transparent,
             disabledContentColor = tokens.colors.onAccent.copy(alpha = tokens.opacity.disabled),
         ),
     ) {
@@ -351,6 +426,7 @@ fun NuvioInputField(
     shape: Shape = MaterialTheme.nuvio.shapes.compactCard,
     textStyle: TextStyle = MaterialTheme.typography.bodyLarge,
     trailingContent: (@Composable (() -> Unit))? = null,
+    containerColor: Color = MaterialTheme.nuvio.colors.surfaceCard,
 ) {
     val tokens = MaterialTheme.nuvio
     OutlinedTextField(
@@ -371,8 +447,8 @@ fun NuvioInputField(
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = tokens.colors.borderFocus,
             unfocusedBorderColor = tokens.colors.borderDefault,
-            focusedContainerColor = tokens.colors.surfaceCard,
-            unfocusedContainerColor = tokens.colors.surfaceCard,
+            focusedContainerColor = containerColor,
+            unfocusedContainerColor = containerColor,
             cursorColor = tokens.colors.accent,
         ),
     )

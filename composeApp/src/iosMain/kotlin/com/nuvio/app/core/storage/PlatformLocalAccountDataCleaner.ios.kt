@@ -6,6 +6,7 @@ import platform.Foundation.NSUserDefaults
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSHomeDirectory
 import com.nuvio.app.features.profiles.MAX_PROFILES
+import com.nuvio.app.core.storage.ProfileScopedKey
 
 internal actual object PlatformLocalAccountDataCleaner {
     private val plainKeys = listOf(
@@ -68,6 +69,7 @@ internal actual object PlatformLocalAccountDataCleaner {
         "trakt_library_payload",
         "trakt_settings_payload",
         "library_display_settings_payload",
+        "library_release_schedule_payload",
         "pending_watch_progress_source",
         "collection_mobile_settings_payload",
         "collections_payload",
@@ -75,6 +77,8 @@ internal actual object PlatformLocalAccountDataCleaner {
 
     actual fun wipe() {
         val defaults = NSUserDefaults.standardUserDefaults
+
+        com.nuvio.app.features.downloads.DownloadsStorage.clearUnfinishedDownloads()
 
         plainKeys.forEach(defaults::removeObjectForKey)
 

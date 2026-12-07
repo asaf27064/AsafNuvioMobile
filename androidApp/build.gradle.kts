@@ -1,4 +1,5 @@
 import java.util.Properties
+import javax.inject.Inject
 
 fun readXcconfigValue(file: File, key: String): String? {
     if (!file.exists()) return null
@@ -16,9 +17,9 @@ fun readXcconfigValue(file: File, key: String): String? {
 
 plugins {
     alias(libs.plugins.androidApplication)
-    alias(libs.plugins.androidxBaselineProfile)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.sentry.android.gradle)
+    alias(libs.plugins.androidx.baselineprofile)
 }
 
 val localProps = Properties().apply {
@@ -90,7 +91,7 @@ android {
         jniLibs.directories.add("../composeApp/src/full/jniLibs")
     }
 
-    sourceSets.getByName("androidTest").assets.srcDir("../testFixtures")
+    sourceSets.getByName("androidTest").assets.directories.add("../testFixtures")
     // The Usenet engine executable, downloaded and verified by native/usenet/android.gradle.kts,
     // and its license notices.
     sourceSets.getByName("main") {
@@ -124,6 +125,13 @@ android {
         noCompress += "cvr"
     }
 
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
     splits {
         abi {
             isEnable = buildsReleaseApks
@@ -149,14 +157,6 @@ android {
                 debugSymbolLevel = "FULL"
             }
         }
-        create("benchmark") {
-            initWith(buildTypes.getByName("release"))
-            signingConfig = signingConfigs.getByName("debug")
-            isDebuggable = false
-            isMinifyEnabled = true
-            isShrinkResources = true
-            matchingFallbacks += "release"
-        }
     }
 
     compileOptions {
@@ -166,27 +166,76 @@ android {
     }
 }
 
+@CacheableTask
+abstract class CargoNdkBuild @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:Internal
+    abstract val workspace: DirectoryProperty
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sources: ConfigurableFileCollection
+
+    @get:Input
+    abstract val crate: Property<String>
+
+    @get:Input
+    abstract val abis: ListProperty<String>
+
+    @get:Input
+    abstract val minSdk: Property<Int>
+
+    @get:Internal
+    abstract val ndk: DirectoryProperty
+
+    @get:Input
+    abstract val ndkVersion: Property<String>
+
+    @get:OutputDirectory
+    abstract val jniLibs: DirectoryProperty
+
+    @TaskAction
+    fun build() {
+        val out = jniLibs.get().asFile.apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        exec.exec {
+            workingDir = workspace.get().asFile
+            environment("ANDROID_NDK_HOME", ndk.get().asFile.path)
+            commandLine(
+                listOf(cargo(), "ndk", "--platform", minSdk.get().toString()) +
+                    abis.get().flatMap { listOf("-t", it) } +
+                    listOf("-o", out.path, "build", "--release", "-p", crate.get()),
+            )
+        }
+    }
+
+    private fun cargo(): String {
+        val home = System.getenv("CARGO_HOME")?.let(::File) ?: File(System.getProperty("user.home"), ".cargo")
+        val name = if (System.getProperty("os.name").startsWith("Windows")) "cargo.exe" else "cargo"
+        return File(home, "bin/$name").takeIf { it.exists() }?.path ?: "cargo"
+    }
+}
+
+val native = rootProject.layout.projectDirectory.dir("native")
+val rust = tasks.register<CargoNdkBuild>("buildRust") {
+    workspace = native
+    sources.from(fileTree(native) { exclude("target/**", "**/*.md") })
+    crate = "aiostreams-native-android"
+    abis = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+    minSdk = libs.versions.android.minSdk.get().toInt()
+    ndkVersion = androidComponents.sdkComponents.ndkDirectory.map { it.asFile.name }
+    ndk = androidComponents.sdkComponents.ndkDirectory
+    jniLibs = layout.buildDirectory.dir("cargo/jniLibs")
+}
+
 androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
         variant.applicationId.set("com.nuviodebug.com")
     }
-    onVariants(selector().withBuildType("benchmark")) { variant ->
-        variant.applicationId.set("com.nuviodebug.com")
-    }
     onVariants { variant ->
-        val buildType = variant.buildType.orEmpty()
-        if (buildType.startsWith("nonMinified") || buildType.startsWith("benchmark") && buildType != "benchmark") {
-            variant.applicationId.set("com.nuviodebug.com")
-            variant.signingConfig.setConfig(android.signingConfigs.getByName("debug"))
-        }
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(rust, CargoNdkBuild::jniLibs)
     }
-}
-
-baselineProfile {
-    automaticGenerationDuringBuild = false
-    saveInSrc = true
-    mergeIntoMain = true
-    baselineProfileOutputDir = "generated/baselineProfiles"
 }
 
 sentry {
@@ -202,7 +251,7 @@ sentry {
     sentryAuthToken?.let(authToken::set)
     sentryOrg?.let(org::set)
     sentryProject?.let(projectName::set)
-    ignoredBuildTypes.set(setOf("debug", "benchmark"))
+    ignoredBuildTypes.set(setOf("debug"))
     autoInstallation {
         enabled.set(false)
     }
@@ -211,12 +260,19 @@ sentry {
     }
 }
 
+baselineProfile {
+    mergeIntoMain = true
+    saveInSrc = true
+    automaticGenerationDuringBuild = false
+}
+
 dependencies {
     implementation(project(":composeApp"))
+    implementation(libs.androidx.profileinstaller)
+    baselineProfile(project(":baselineprofile"))
     implementation(libs.androidx.appcompat)
     implementation(libs.compose.runtime)
     coreLibraryDesugaring(libs.desugar.jdk.libs)
-    baselineProfile(project(":baselineprofile"))
     debugImplementation(libs.compose.uiTooling)
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test:core:1.7.0")

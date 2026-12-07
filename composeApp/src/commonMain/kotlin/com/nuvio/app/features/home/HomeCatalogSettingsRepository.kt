@@ -29,6 +29,7 @@ data class HomeCatalogSettingsItem(
     val isCollection: Boolean = false,
     val collectionId: String? = null,
     val isPinnedToTop: Boolean = false,
+    val rowPlacement: HomeCatalogRowPlacement = HomeCatalogRowPlacement.NORMAL,
     val canReorder: Boolean = true,
     val addonKey: String? = null,
 ) {
@@ -36,8 +37,20 @@ data class HomeCatalogSettingsItem(
         get() = customTitle.ifBlank { defaultTitle }
 }
 
-data class HomeCatalogSettingsUiState(
+enum class HomeCatalogRowPlacement(val storageValue: String) {
+    NORMAL("normal"), PINNED_POSITION("pinned_position"), PINNED_TOP("pinned_top"), PINNED_BOTTOM("pinned_bottom");
+    companion object {
+        fun fromStorage(value: String?): HomeCatalogRowPlacement =
+            if (value == PINNED_POSITION.storageValue) NORMAL else values().firstOrNull { it.storageValue == value } ?: NORMAL
+    }
+}
+
+internal data class HomeCatalogSettingsUiState(
     val heroEnabled: Boolean = true,
+    val heroStyle: HomeHeroStyle = HomeHeroStyle.FULL_BLEED,
+    val heroTrailerPlaybackEnabled: Boolean = false,
+    val heroTrailerStartDelaySeconds: Int = HomeCatalogSettingsRepository.DEFAULT_HERO_TRAILER_START_DELAY_SECONDS,
+    val heroTrailerStartUnmuted: Boolean = false,
     val showCatalogType: Boolean = true,
     val hideUnreleasedContent: Boolean = false,
     val followAddonsOrder: Boolean = false,
@@ -47,6 +60,14 @@ data class HomeCatalogSettingsUiState(
         get() = buildString {
             append(heroEnabled)
             append('|')
+            append(heroStyle.storageValue)
+            append('|')
+            append(heroTrailerPlaybackEnabled)
+            append('|')
+            append(heroTrailerStartDelaySeconds)
+            append('|')
+            append(heroTrailerStartUnmuted)
+            append('|')
             append(showCatalogType)
             append('|')
             append(hideUnreleasedContent)
@@ -55,10 +76,44 @@ data class HomeCatalogSettingsUiState(
             append('|')
             append(
                 items.joinToString(separator = "|") { item ->
-                    "${item.key}:${item.order}:${item.enabled}:${item.heroSourceEnabled}:${item.customTitle}"
+                    "${item.key}:${item.order}:${item.enabled}:${item.heroSourceEnabled}:${item.customTitle}:${item.rowPlacement}"
                 }
             )
         }
+}
+
+/**
+ * Not a user setting: the hero derives this from the layout (portrait -> poster,
+ * landscape/tablet -> backdrop). See heroUsesWideArtwork in HomeHeroSection.
+ */
+internal enum class HomeHeroArtworkSource(
+    val storageValue: String,
+) {
+    BACKDROP("backdrop"),
+    POSTER("poster"),
+    ;
+
+    companion object {
+        fun fromStorageValue(value: String?): HomeHeroArtworkSource =
+            entries.firstOrNull { it.storageValue == value } ?: BACKDROP
+    }
+}
+
+/**
+ * Full-bleed keeps the original edge-to-edge hero. Card renders the artwork inside a rounded
+ * TMDB-poster-ratio card inset from the screen edges, below the status bar.
+ */
+internal enum class HomeHeroStyle(
+    val storageValue: String,
+) {
+    FULL_BLEED("full_bleed"),
+    CARD("card"),
+    ;
+
+    companion object {
+        fun fromStorageValue(value: String?): HomeHeroStyle =
+            entries.firstOrNull { it.storageValue == value } ?: FULL_BLEED
+    }
 }
 
 internal data class HomeCatalogPreference(
@@ -66,10 +121,12 @@ internal data class HomeCatalogPreference(
     val enabled: Boolean,
     val heroSourceEnabled: Boolean,
     val order: Int,
+    val rowPlacement: HomeCatalogRowPlacement = HomeCatalogRowPlacement.NORMAL,
 )
 
 internal data class HomeCatalogSettingsSnapshot(
     val heroEnabled: Boolean,
+    val heroStyle: HomeHeroStyle,
     val showCatalogType: Boolean,
     val hideUnreleasedContent: Boolean,
     val preferences: Map<String, HomeCatalogPreference>,
@@ -82,19 +139,30 @@ private data class StoredHomeCatalogPreference(
     val enabled: Boolean = true,
     val heroSourceEnabled: Boolean = true,
     val order: Int = 0,
+    val rowPlacement: String = HomeCatalogRowPlacement.NORMAL.storageValue,
 )
 
 @Serializable
 private data class StoredHomeCatalogSettingsPayload(
     val heroEnabled: Boolean = true,
+    val heroStyle: String = HomeHeroStyle.FULL_BLEED.storageValue,
+    val heroTrailerPlaybackEnabled: Boolean = false,
+    val heroTrailerStartDelaySeconds: Int = HomeCatalogSettingsRepository.DEFAULT_HERO_TRAILER_START_DELAY_SECONDS,
+    val heroTrailerStartUnmuted: Boolean = false,
     val showCatalogType: Boolean = true,
     val hideUnreleasedContent: Boolean = false,
     val followAddonsOrder: Boolean = false,
     val items: List<StoredHomeCatalogPreference> = emptyList(),
+    val heroSourcesChosen: Boolean? = null,
 )
 
 object HomeCatalogSettingsRepository {
     const val HERO_SOURCE_SELECTION_LIMIT = 2
+
+    /** Bounds for the "start hero trailer after N seconds" preference. */
+    const val MIN_HERO_TRAILER_START_DELAY_SECONDS = 0
+    const val MAX_HERO_TRAILER_START_DELAY_SECONDS = 10
+    const val DEFAULT_HERO_TRAILER_START_DELAY_SECONDS = 0
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -102,7 +170,7 @@ object HomeCatalogSettingsRepository {
     }
 
     private val _uiState = MutableStateFlow(HomeCatalogSettingsUiState())
-    val uiState: StateFlow<HomeCatalogSettingsUiState> = _uiState.asStateFlow()
+    internal val uiState: StateFlow<HomeCatalogSettingsUiState> = _uiState.asStateFlow()
 
     private var hasLoaded = false
     private var definitions: List<HomeCatalogDefinition> = emptyList()
@@ -116,16 +184,26 @@ object HomeCatalogSettingsRepository {
             preferencesRef.value = value
         }
     private var heroEnabled = true
+    private var heroStyle = HomeHeroStyle.FULL_BLEED
+    private var heroTrailerPlaybackEnabled = false
+    private var heroTrailerStartDelaySeconds = DEFAULT_HERO_TRAILER_START_DELAY_SECONDS
+    private var heroTrailerStartUnmuted = false
     private var showCatalogType = true
     private var hideUnreleasedContent = false
+    private var heroSourcesChosen = false
     private var followAddonsOrder = false
 
     fun onProfileChanged() {
         hasLoaded = false
         preferences = emptyMap()
         heroEnabled = true
+        heroStyle = HomeHeroStyle.FULL_BLEED
+        heroTrailerPlaybackEnabled = false
+        heroTrailerStartDelaySeconds = DEFAULT_HERO_TRAILER_START_DELAY_SECONDS
+        heroTrailerStartUnmuted = false
         showCatalogType = true
         hideUnreleasedContent = false
+        heroSourcesChosen = false
         followAddonsOrder = false
         definitions = emptyList()
         collectionDefinitions = emptyList()
@@ -142,8 +220,13 @@ object HomeCatalogSettingsRepository {
         lastCollectionSync = null
         preferences = emptyMap()
         heroEnabled = true
+        heroStyle = HomeHeroStyle.FULL_BLEED
+        heroTrailerPlaybackEnabled = false
+        heroTrailerStartDelaySeconds = DEFAULT_HERO_TRAILER_START_DELAY_SECONDS
+        heroTrailerStartUnmuted = false
         showCatalogType = true
         hideUnreleasedContent = false
+        heroSourcesChosen = false
         followAddonsOrder = false
         _uiState.value = HomeCatalogSettingsUiState()
     }
@@ -167,7 +250,6 @@ object HomeCatalogSettingsRepository {
             return
         }
         normalizePreferences()
-        enforcePinnedCollectionsAtTop()
         publish()
         persist()
     }
@@ -182,7 +264,6 @@ object HomeCatalogSettingsRepository {
         }
         lastCollectionSync = syncInput
         normalizePreferences()
-        enforcePinnedCollectionsAtTop()
         publish()
         persist()
         HomeRepository.applyCurrentSettings()
@@ -193,6 +274,7 @@ object HomeCatalogSettingsRepository {
         val effectiveOrder = effectiveOrderIndex()
         return HomeCatalogSettingsSnapshot(
             heroEnabled = heroEnabled,
+            heroStyle = heroStyle,
             showCatalogType = showCatalogType,
             hideUnreleasedContent = hideUnreleasedContent,
             preferences = preferences.mapValues { (key, value) ->
@@ -201,6 +283,7 @@ object HomeCatalogSettingsRepository {
                     enabled = value.enabled,
                     heroSourceEnabled = value.heroSourceEnabled,
                     order = effectiveOrder[key] ?: value.order,
+                    rowPlacement = HomeCatalogRowPlacement.fromStorage(value.rowPlacement),
                 )
             },
         )
@@ -212,6 +295,48 @@ object HomeCatalogSettingsRepository {
         publish()
         persist()
         HomeRepository.applyCurrentSettings()
+    }
+
+    internal fun setHeroStyle(style: HomeHeroStyle) {
+        ensureLoaded()
+        if (heroStyle == style) return
+        heroStyle = style
+        publish()
+        persist()
+        HomeRepository.applyCurrentSettings()
+        HomeCatalogSettingsSyncService.triggerPush()
+    }
+
+    fun setHeroTrailerPlaybackEnabled(enabled: Boolean) {
+        ensureLoaded()
+        if (heroTrailerPlaybackEnabled == enabled) return
+        heroTrailerPlaybackEnabled = enabled
+        publish()
+        persist()
+    }
+
+    /**
+     * How long the hero waits, after an item becomes the active page, before its trailer starts.
+     * Clamped to [MIN_HERO_TRAILER_START_DELAY_SECONDS]..[MAX_HERO_TRAILER_START_DELAY_SECONDS].
+     */
+    fun setHeroTrailerStartUnmuted(enabled: Boolean) {
+        ensureLoaded()
+        if (heroTrailerStartUnmuted == enabled) return
+        heroTrailerStartUnmuted = enabled
+        publish()
+        persist()
+    }
+
+    fun setHeroTrailerStartDelaySeconds(seconds: Int) {
+        ensureLoaded()
+        val clamped = seconds.coerceIn(
+            MIN_HERO_TRAILER_START_DELAY_SECONDS,
+            MAX_HERO_TRAILER_START_DELAY_SECONDS,
+        )
+        if (heroTrailerStartDelaySeconds == clamped) return
+        heroTrailerStartDelaySeconds = clamped
+        publish()
+        persist()
     }
 
     fun setShowCatalogType(enabled: Boolean) {
@@ -244,7 +369,12 @@ object HomeCatalogSettingsRepository {
     }
 
     fun setHeroSourceEnabled(key: String, enabled: Boolean) {
-        updatePreference(key, pushRemote = false) { preference ->
+        ensureLoaded()
+        if (!heroSourcesChosen) {
+            heroSourcesChosen = true
+            persist()
+        }
+        updatePreference(key, pushRemote = false, heroSourcesChanged = true) { preference ->
             if (!enabled) {
                 preference.copy(heroSourceEnabled = false)
             } else if (selectedHeroSourceCount(excludingKey = key) >= HERO_SOURCE_SELECTION_LIMIT) {
@@ -253,6 +383,14 @@ object HomeCatalogSettingsRepository {
                 preference.copy(heroSourceEnabled = true)
             }
         }
+    }
+
+    fun setRowPlacement(key: String, placement: HomeCatalogRowPlacement) {
+        ensureLoaded()
+        val current = preferences[key] ?: defaultPreferenceForMissingKey(key) ?: return
+        val normalized = if (placement == HomeCatalogRowPlacement.PINNED_POSITION) HomeCatalogRowPlacement.NORMAL else placement
+        if (current.rowPlacement == normalized.storageValue) return
+        updatePreference(key, pushRemote = false) { it.copy(rowPlacement = normalized.storageValue) }
     }
 
     fun setEnabled(key: String, enabled: Boolean) {
@@ -270,8 +408,13 @@ object HomeCatalogSettingsRepository {
     fun resetToDefaults() {
         ensureLoaded()
         heroEnabled = true
+        heroStyle = HomeHeroStyle.FULL_BLEED
+        heroTrailerPlaybackEnabled = false
+        heroTrailerStartDelaySeconds = DEFAULT_HERO_TRAILER_START_DELAY_SECONDS
+        heroTrailerStartUnmuted = false
         showCatalogType = true
         hideUnreleasedContent = false
+        heroSourcesChosen = false
         followAddonsOrder = false
         preferences = emptyMap()
         normalizePreferences()
@@ -288,6 +431,46 @@ object HomeCatalogSettingsRepository {
     fun moveDown(key: String) {
         move(key = key, direction = 1)
     }
+
+    fun moveByVisibilityIndex(fromIndex: Int, toIndex: Int, visible: Boolean) {
+        ensureLoaded()
+        val allItems = _uiState.value.items
+        val groupItems = allItems.filter { it.enabled == visible }
+        if (fromIndex !in groupItems.indices || toIndex !in groupItems.indices || fromIndex == toIndex) return
+        val fromItem = groupItems[fromIndex]
+        val toItem = groupItems[toIndex]
+
+        fun pinSection(item: HomeCatalogSettingsItem): HomeCatalogRowPlacement = when {
+            item.rowPlacement == HomeCatalogRowPlacement.PINNED_TOP ||
+                (item.isCollection && item.isPinnedToTop) -> HomeCatalogRowPlacement.PINNED_TOP
+            item.rowPlacement == HomeCatalogRowPlacement.PINNED_BOTTOM -> HomeCatalogRowPlacement.PINNED_BOTTOM
+            else -> HomeCatalogRowPlacement.NORMAL
+        }
+        val fromSection = pinSection(fromItem)
+        val toSection = pinSection(toItem)
+        if (fromSection != toSection) return
+        val start = minOf(fromIndex, toIndex)
+        val end = maxOf(fromIndex, toIndex)
+        if (groupItems.subList(start, end + 1).any { item ->
+            pinSection(item) != fromSection
+        }) return
+
+        val reorderedGroup = groupItems.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
+        val otherItems = allItems.filter { it.enabled != visible }
+        val orderedItems = if (visible) reorderedGroup + otherItems else otherItems + reorderedGroup
+        val updatedPreferences = preferences.toMutableMap()
+        orderedItems.forEachIndexed { index, item ->
+            val current = updatedPreferences[item.key] ?: return@forEachIndexed
+            updatedPreferences[item.key] = current.copy(order = index)
+        }
+        preferences = updatedPreferences
+        enforcePinnedCollectionsAtTop()
+        publish()
+        persist()
+        HomeRepository.applyCurrentSettings()
+        HomeCatalogSettingsSyncService.triggerPush()
+    }
+
 
     fun moveByIndex(fromIndex: Int, toIndex: Int) {
         ensureLoaded()
@@ -306,6 +489,16 @@ object HomeCatalogSettingsRepository {
         if (fromIndex == toIndex) return false
         val pinnedKeys = pinnedCollectionKeys()
         if (allKeys[fromIndex] in pinnedKeys || allKeys[toIndex] in pinnedKeys) return false
+        val placementByKey = _uiState.value.items.associate { item ->
+            item.key to when {
+                item.rowPlacement == HomeCatalogRowPlacement.PINNED_TOP || item.isPinnedToTop -> HomeCatalogRowPlacement.PINNED_TOP
+                item.rowPlacement == HomeCatalogRowPlacement.PINNED_BOTTOM -> HomeCatalogRowPlacement.PINNED_BOTTOM
+                else -> HomeCatalogRowPlacement.NORMAL
+            }
+        }
+        fun section(key: String) = placementByKey[key] ?: HomeCatalogRowPlacement.NORMAL
+        val fromSection = section(allKeys[fromIndex])
+        if (allKeys.subList(minOf(fromIndex, toIndex), maxOf(fromIndex, toIndex) + 1).any { section(it) != fromSection }) return false
         val orderedKeys = if (followAddonsOrder) {
             dragCollectionOverAddonBlock(
                 order = allKeys,
@@ -324,6 +517,7 @@ object HomeCatalogSettingsRepository {
             updatedPreferences[itemKey] = current.copy(order = index)
         }
         preferences = updatedPreferences
+        enforcePinnedCollectionsAtTop()
         publish()
         persist()
         HomeRepository.applyCurrentSettings()
@@ -344,10 +538,18 @@ object HomeCatalogSettingsRepository {
 
         if (parsedPayload != null) {
             heroEnabled = parsedPayload.heroEnabled
+            heroStyle = HomeHeroStyle.fromStorageValue(parsedPayload.heroStyle)
+            heroTrailerPlaybackEnabled = parsedPayload.heroTrailerPlaybackEnabled
+            heroTrailerStartDelaySeconds = parsedPayload.heroTrailerStartDelaySeconds.coerceIn(
+                MIN_HERO_TRAILER_START_DELAY_SECONDS,
+                MAX_HERO_TRAILER_START_DELAY_SECONDS,
+            )
+            heroTrailerStartUnmuted = parsedPayload.heroTrailerStartUnmuted
             showCatalogType = parsedPayload.showCatalogType
             hideUnreleasedContent = parsedPayload.hideUnreleasedContent
             followAddonsOrder = parsedPayload.followAddonsOrder
             preferences = parsedPayload.items.associateBy { it.key }
+            heroSourcesChosen = parsedPayload.heroSourcesChosen ?: hasStoredHeroChoice(parsedPayload.items)
             publish()
             return
         }
@@ -357,8 +559,12 @@ object HomeCatalogSettingsRepository {
         }.getOrDefault(emptyList())
 
         preferences = legacyItems.associateBy { it.key }
+        heroSourcesChosen = hasStoredHeroChoice(legacyItems)
         publish()
     }
+
+    private fun hasStoredHeroChoice(items: List<StoredHomeCatalogPreference>): Boolean =
+        items.any { it.heroSourceEnabled && !it.key.startsWith("collection_") }
 
     private fun normalizePreferences() {
         val current = preferences
@@ -385,17 +591,32 @@ object HomeCatalogSettingsRepository {
         val normalized = current
             .filterKeys { it !in knownKeys }
             .toMutableMap()
-        var enabledHeroSourceCount = 0
+        val hasHeroChoice = !heroSourcesChosen ||
+            current.values.any { it.heroSourceEnabled && !it.key.startsWith("collection_") }
+        val chosenHeroKeys = if (heroSourcesChosen) {
+            orderedEntries
+                .filter { entry -> !entry.isCollection && current[entry.key]?.heroSourceEnabled == true }
+                .take(HERO_SOURCE_SELECTION_LIMIT)
+                .mapTo(mutableSetOf()) { it.key }
+        } else {
+            val catalogs = orderedEntries.filter { !it.isCollection }
+            catalogs.filter { current[it.key]?.enabled ?: true }
+                .ifEmpty { catalogs }
+                .take(HERO_SOURCE_SELECTION_LIMIT)
+                .mapTo(mutableSetOf()) { it.key }
+        }
+        var enabledHeroSourceCount = chosenHeroKeys.size
         orderedEntries.forEach { entry ->
             val stored = current[entry.key]
-            val heroSourceEnabled = if (entry.isCollection) {
-                false
-            } else {
-                (stored?.heroSourceEnabled ?: true) &&
-                    enabledHeroSourceCount < HERO_SOURCE_SELECTION_LIMIT
-            }
-            if (heroSourceEnabled) {
-                enabledHeroSourceCount += 1
+            val heroSourceEnabled = when {
+                entry.isCollection -> false
+                entry.key in chosenHeroKeys -> true
+                stored != null || hasHeroChoice -> false
+                enabledHeroSourceCount < HERO_SOURCE_SELECTION_LIMIT -> {
+                    enabledHeroSourceCount += 1
+                    true
+                }
+                else -> false
             }
             normalized[entry.key] = StoredHomeCatalogPreference(
                 key = entry.key,
@@ -403,9 +624,11 @@ object HomeCatalogSettingsRepository {
                 enabled = stored?.enabled ?: true,
                 heroSourceEnabled = heroSourceEnabled,
                 order = stored?.order ?: nextOrder++,
+                rowPlacement = stored?.rowPlacement ?: HomeCatalogRowPlacement.NORMAL.storageValue,
             )
         }
         preferences = normalized.toMap()
+        enforcePinnedCollectionsAtTop()
     }
 
     private fun publish() {
@@ -422,6 +645,7 @@ object HomeCatalogSettingsRepository {
                     enabled = preference?.enabled ?: true,
                     heroSourceEnabled = preference?.heroSourceEnabled ?: true,
                     order = effectiveOrder[definition.key] ?: preference?.order ?: 0,
+                    rowPlacement = HomeCatalogRowPlacement.fromStorage(preference?.rowPlacement),
                     canReorder = !followAddonsOrder,
                     addonKey = definition.addonKey(),
                 )
@@ -440,14 +664,18 @@ object HomeCatalogSettingsRepository {
                 isCollection = true,
                 collectionId = colDef.collectionId,
                 isPinnedToTop = colDef.isPinnedToTop,
+                rowPlacement = HomeCatalogRowPlacement.fromStorage(preference?.rowPlacement),
             )
         }
 
-        val items = (catalogItems + collectionItems)
-            .sortedBy { it.order }
+        val items = orderHomeCatalogSettingsItems(catalogItems + collectionItems)
 
         _uiState.value = HomeCatalogSettingsUiState(
             heroEnabled = heroEnabled,
+            heroStyle = heroStyle,
+            heroTrailerPlaybackEnabled = heroTrailerPlaybackEnabled,
+            heroTrailerStartDelaySeconds = heroTrailerStartDelaySeconds,
+            heroTrailerStartUnmuted = heroTrailerStartUnmuted,
             showCatalogType = showCatalogType,
             hideUnreleasedContent = hideUnreleasedContent,
             followAddonsOrder = followAddonsOrder,
@@ -460,10 +688,15 @@ object HomeCatalogSettingsRepository {
             json.encodeToString(
                 StoredHomeCatalogSettingsPayload(
                     heroEnabled = heroEnabled,
+                    heroStyle = heroStyle.storageValue,
+                    heroTrailerPlaybackEnabled = heroTrailerPlaybackEnabled,
+                    heroTrailerStartDelaySeconds = heroTrailerStartDelaySeconds,
+                    heroTrailerStartUnmuted = heroTrailerStartUnmuted,
                     showCatalogType = showCatalogType,
                     hideUnreleasedContent = hideUnreleasedContent,
                     followAddonsOrder = followAddonsOrder,
                     items = preferences.values.sortedBy { it.order },
+                    heroSourcesChosen = heroSourcesChosen,
                 ),
             ),
         )
@@ -472,6 +705,7 @@ object HomeCatalogSettingsRepository {
     private fun updatePreference(
         key: String,
         pushRemote: Boolean = true,
+        heroSourcesChanged: Boolean = false,
         transform: (StoredHomeCatalogPreference) -> StoredHomeCatalogPreference,
     ) {
         ensureLoaded()
@@ -481,7 +715,7 @@ object HomeCatalogSettingsRepository {
         preferences = preferences + (key to updated)
         publish()
         persist()
-        HomeRepository.applyCurrentSettings()
+        HomeRepository.applyCurrentSettings(heroSourcesChanged = heroSourcesChanged)
         if (pushRemote) {
             HomeCatalogSettingsSyncService.triggerPush()
         }
@@ -520,6 +754,7 @@ object HomeCatalogSettingsRepository {
             updatedPreferences[itemKey] = current.copy(order = index)
         }
         preferences = updatedPreferences
+        enforcePinnedCollectionsAtTop()
 
         publish()
         persist()
@@ -574,20 +809,23 @@ object HomeCatalogSettingsRepository {
         hideUnreleasedContent = payload.hideUnreleasedContent
         if (payload.items.isNotEmpty()) {
             val existingHeroState = preferences.mapValues { it.value.heroSourceEnabled }
+            val hasHeroChoice = existingHeroState.any { (key, enabled) -> enabled && !key.startsWith("collection_") }
             val remotePreferences = payload.items.associate { item ->
                 val key = item.preferenceKey()
                 key to StoredHomeCatalogPreference(
                     key = key,
                     customTitle = item.customTitle,
                     enabled = item.enabled,
-                    heroSourceEnabled = existingHeroState[key] ?: true,
+                    heroSourceEnabled = existingHeroState[key] ?: !hasHeroChoice,
                     order = item.order,
+                    rowPlacement = preferences[key]?.rowPlacement
+                        ?: HomeCatalogRowPlacement.NORMAL.storageValue,
                 )
             }
             val remoteKeys = remotePreferences.keys
             val knownKeys = knownPreferenceKeys()
             val preservedPreferences = preferences.filterKeys { key ->
-                key !in remoteKeys && (key in knownKeys || key.requiresExplicitSyncKey())
+                key !in remoteKeys && (knownKeys.isEmpty() || key in knownKeys || key.requiresExplicitSyncKey())
             }
             preferences = preservedPreferences + remotePreferences
             normalizePreferences()
@@ -682,6 +920,7 @@ object HomeCatalogSettingsRepository {
                 selectedHeroSourceCount(excludingKey = key) < HERO_SOURCE_SELECTION_LIMIT,
             order = _uiState.value.items.firstOrNull { it.key == key }?.order
                 ?: ((preferences.values.maxOfOrNull { it.order } ?: -1) + 1),
+            rowPlacement = HomeCatalogRowPlacement.NORMAL.storageValue,
         )
     }
 
@@ -740,3 +979,18 @@ private data class CatalogSyncInput(
     val locale: String,
     val serverRevision: Int,
 )
+
+
+internal fun orderHomeCatalogSettingsItems(items: List<HomeCatalogSettingsItem>): List<HomeCatalogSettingsItem> {
+    val ordered = items.withIndex().sortedWith(compareBy<IndexedValue<HomeCatalogSettingsItem>> { it.value.order }.thenBy { it.index }).map { it.value }
+    val top = ordered.filter { it.rowPlacement == HomeCatalogRowPlacement.PINNED_TOP || it.isPinnedToTop }
+    val bottom = ordered.filter { it.rowPlacement == HomeCatalogRowPlacement.PINNED_BOTTOM && it !in top }
+    return top + ordered.filterNot { it in top || it in bottom } + bottom
+}
+
+internal fun orderHomeCatalogDefinitions(definitions: List<HomeCatalogDefinition>, snapshot: HomeCatalogSettingsSnapshot): List<HomeCatalogDefinition> {
+    val ordered = definitions.withIndex().sortedWith(compareBy<IndexedValue<HomeCatalogDefinition>> { snapshot.preferences[it.value.key]?.order ?: Int.MAX_VALUE }.thenBy { it.index }).map { it.value }
+    val top = ordered.filter { snapshot.preferences[it.key]?.rowPlacement == HomeCatalogRowPlacement.PINNED_TOP }
+    val bottom = ordered.filter { snapshot.preferences[it.key]?.rowPlacement == HomeCatalogRowPlacement.PINNED_BOTTOM }
+    return top + ordered.filterNot { it in top || it in bottom } + bottom
+}

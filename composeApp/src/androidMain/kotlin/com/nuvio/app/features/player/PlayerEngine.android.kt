@@ -11,12 +11,13 @@ import android.net.Uri
 import android.util.Log
 import android.util.TypedValue
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.widget.Toast
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
@@ -25,23 +26,24 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
-import androidx.media3.exoplayer.analytics.AnalyticsListener
 import com.nuvio.app.features.streams.redactedForLogs
 import com.nuvio.app.features.usenet.UsenetPlayback
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.C
+import androidx.media3.common.Effect
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -52,25 +54,33 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.TransferListener
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.ForwardingRenderer
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
-import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.extractor.ts.TsExtractor
@@ -86,8 +96,15 @@ import com.nuvio.app.features.autosync.AutoSyncExtractorsFactory
 import com.nuvio.app.features.autosync.AutoSyncPreferencesRepository
 import com.nuvio.app.features.autosync.LIBMPV_AUTOSYNC_FILE_PREFIX
 import com.nuvio.app.features.autosync.rememberAutoSyncCoordinator
+import com.nuvio.app.features.player.aiostreams.AiostreamsAss
+import com.nuvio.app.features.player.aiostreams.AiostreamsAssEngine
+import com.nuvio.app.features.player.anime.AnimeShaderStatusTracker
+import com.nuvio.app.features.player.anime.AnimeShaders
+import com.nuvio.app.features.player.bluray.BlurayPlaybackSession
+import com.nuvio.app.features.player.swdecoder.SoftwareVideoRenderer
 import com.nuvio.app.features.autosync.rememberLibmpvAutoSyncCoordinator
 import com.nuvio.app.R
+import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.features.streams.normalizeStreamType
 import `is`.xyz.mpv.MPV
 import `is`.xyz.mpv.MPVNode
@@ -95,13 +112,26 @@ import `is`.xyz.mpv.Utils
 import com.nuvio.tv.libass.media.widget.AssSubtitleSurfaceView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import java.io.IOException
 import java.io.File
+import java.net.HttpURLConnection
 import java.net.URI
+import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.Executors
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -133,7 +163,11 @@ actual fun PlatformPlayerSurface(
     initialPositionRequestKey: String?,
     resizeMode: PlayerResizeMode,
     playbackEngine: AndroidPlaybackEngine?,
+    animeContent: Boolean,
     useNativeController: Boolean,
+    discPlaybackEnabled: Boolean,
+    liveStream: Boolean,
+    controlsVisible: Boolean,
     onInitialPositionHandled: (key: String, handled: Boolean) -> Unit,
     onControllerReady: (PlayerEngineController) -> Unit,
     onSnapshot: (PlayerPlaybackSnapshot) -> Unit,
@@ -153,6 +187,31 @@ actual fun PlatformPlayerSurface(
         initialPositionRequestKey.orEmpty(),
         clearKeys.orEmpty(),
     )
+
+    val castBridge = rememberPlayerCastBridge(enabled = !useYoutubeChunkedPlayback)
+    if (castBridge != null) {
+        SideEffect {
+            castBridge.bind(
+                source = PlayerCastSource(
+                    url = sourceUrl,
+                    audioUrl = sourceAudioUrl,
+                    responseHeaders = sanitizePlaybackResponseHeaders(sourceResponseHeaders),
+                    streamType = streamType,
+                    initialPositionMs = initialPositionMs,
+                ),
+                snapshotSink = onSnapshot,
+                controllerSink = onControllerReady,
+            )
+        }
+    }
+    val surfaceOnControllerReady: (PlayerEngineController) -> Unit =
+        if (castBridge != null) castBridge::onLocalControllerReady else onControllerReady
+    val surfaceOnSnapshot: (PlayerPlaybackSnapshot) -> Unit =
+        if (castBridge != null) castBridge::onLocalSnapshot else onSnapshot
+    val surfaceOnError: (String?) -> Unit = { message ->
+        if (message == null || castBridge?.isCasting != true) onError(message)
+    }
+
     // libmpv decrypts ClearKey DASH and MP4 through FFmpeg, but FFmpeg's HLS demuxer rejects
     // SAMPLE-AES-CTR key tags, so an encrypted HLS stream stays on ExoPlayer.
     val clearKeysNeedExoPlayer = clearKeys != null && remember(sourceUrl, sourceResponseHeaders, streamType) {
@@ -168,6 +227,15 @@ actual fun PlatformPlayerSurface(
         mutableStateOf(requestedEngine.initialAndroidEngine())
     }
 
+    LaunchedEffect(activeEngine, playerSourceKey, requestedEngine) {
+        InAppLogger.info(
+            "Player/Android",
+            "engine=$activeEngine configured=$requestedEngine url=${InAppLogger.redactUrl(sourceUrl)} " +
+                "audio=${!sourceAudioUrl.isNullOrBlank()} subtitles=${externalSubtitles.size} " +
+                "streamType=${normalizeStreamType(streamType) ?: "unknown"}",
+        )
+    }
+
     when (activeEngine) {
         ResolvedAndroidPlaybackEngine.ExoPlayer -> ExoPlayerSurface(
             sourceUrl = sourceUrl,
@@ -179,15 +247,19 @@ actual fun PlatformPlayerSurface(
             streamType = streamType,
             useYoutubeChunkedPlayback = useYoutubeChunkedPlayback,
             modifier = modifier,
-            playWhenReady = playWhenReady,
+            playWhenReady = playWhenReady && castBridge?.isCasting != true,
             initialPositionMs = initialPositionMs,
             initialPositionRequestKey = initialPositionRequestKey,
             resizeMode = resizeMode,
             useNativeController = useNativeController,
+            animeContent = animeContent,
+            discPlaybackEnabled = discPlaybackEnabled,
+            liveStream = liveStream,
+            controlsVisible = controlsVisible,
             onInitialPositionHandled = onInitialPositionHandled,
-            onControllerReady = onControllerReady,
-            onSnapshot = onSnapshot,
-            onError = onError,
+            onControllerReady = surfaceOnControllerReady,
+            onSnapshot = surfaceOnSnapshot,
+            onError = surfaceOnError,
         )
         ResolvedAndroidPlaybackEngine.Libmpv -> {
             LaunchedEffect(initialPositionRequestKey) {
@@ -202,17 +274,24 @@ actual fun PlatformPlayerSurface(
                 clearKeys = clearKeys,
                 externalSubtitles = externalSubtitles,
                 modifier = modifier,
-                playWhenReady = playWhenReady,
+                playWhenReady = playWhenReady && castBridge?.isCasting != true,
                 resizeMode = resizeMode,
                 videoOutput = playerSettings.androidLibmpvVideoOutput,
                 hardwareDecodingEnabled = playerSettings.androidLibmpvHardwareDecodingEnabled,
                 yuv420pEnabled = playerSettings.androidLibmpvYuv420pEnabled,
+                animeUpscaleEnabled = animeContent && playerSettings.androidAnimeUpscaleEnabled,
+                animeLineSharpenEnabled = animeContent && playerSettings.androidAnimeLineSharpenEnabled,
+                animeContent = animeContent,
                 preferredSubtitleLanguage = playerSettings.preferredSubtitleLanguage,
-                onControllerReady = onControllerReady,
-                onSnapshot = onSnapshot,
-                onError = onError,
+                controlsVisible = controlsVisible,
+                onControllerReady = surfaceOnControllerReady,
+                onSnapshot = surfaceOnSnapshot,
+                onError = surfaceOnError,
             )
         }
+    }
+    if (castBridge != null) {
+        PlayerCastOverlay(bridge = castBridge, modifier = modifier)
     }
 }
 
@@ -245,6 +324,10 @@ private fun ExoPlayerSurface(
     initialPositionRequestKey: String?,
     resizeMode: PlayerResizeMode,
     useNativeController: Boolean,
+    animeContent: Boolean,
+    discPlaybackEnabled: Boolean,
+    liveStream: Boolean,
+    controlsVisible: Boolean,
     onInitialPositionHandled: (key: String, handled: Boolean) -> Unit,
     onControllerReady: (PlayerEngineController) -> Unit,
     onSnapshot: (PlayerPlaybackSnapshot) -> Unit,
@@ -254,6 +337,7 @@ private fun ExoPlayerSurface(
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnSnapshot = rememberUpdatedState(onSnapshot)
     val latestOnError = rememberUpdatedState(onError)
+    val latestAnimeContent = rememberUpdatedState(animeContent)
     val latestOnInitialPositionHandled = rememberUpdatedState(onInitialPositionHandled)
     val latestPlayWhenReady = rememberUpdatedState(playWhenReady)
     val coroutineScope = rememberCoroutineScope()
@@ -272,7 +356,12 @@ private fun ExoPlayerSurface(
     val normalizedStreamType = remember(streamType) {
         normalizeStreamType(streamType)
     }
-    val useLibass = playerSettings.useLibass
+    val playbackDrm = remember(sourceUrl) { PlaybackDrmRegistry.forUrl(sourceUrl) }
+    val useLibmpvAss = playerSettings.useLibmpvAss && AiostreamsAss.isAvailable
+    val useLibass = playerSettings.useLibass && !useLibmpvAss
+    val aiostreamsAss = remember {
+        if (useLibmpvAss) AiostreamsAssEngine(context, playerSettings.tunnelingEnabled) else null
+    }
     val libassRenderMode = playerSettings.libassRenderMode
     val playerSourceKey = listOf(
         sourceUrl,
@@ -284,9 +373,8 @@ private fun ExoPlayerSurface(
         initialPositionRequestKey.orEmpty(),
         clearKeys.orEmpty(),
     )
-    // ClearKey DRM answered locally from the stream's keys; null for clear streams.
-    val drmSessionManagerProvider = remember(clearKeys) {
-        clearKeys?.let { keys ->
+    val drmSessionManagerProvider = remember(playbackDrm, sanitizedSourceHeaders, clearKeys) {
+        playbackDrm?.exoDrmSessionManagerProvider(sanitizedSourceHeaders) ?: clearKeys?.let { keys ->
             Log.i(TAG, "DRM: ClearKey with ${keys.count { it == ',' } + 1} key(s)")
             DrmSessionManagerProvider { ClearKeyDrmSessionManager(keys) }
         }
@@ -294,6 +382,13 @@ private fun ExoPlayerSurface(
     // Tracks whether an ASS track was actively selected and video effects need activation.
     // When this flips to true, the player remember key changes and player rebuilds with effects.
     var videoEffectsNeeded by remember(playerSourceKey) { mutableStateOf(false) }
+    var animeRebuildGeneration by remember(playerSourceKey) { mutableStateOf(0) }
+    var animeEnhancementStatus by remember(playerSourceKey) { mutableStateOf<AnimeEnhancementStatus?>(null) }
+    val animeStatusTracker = remember(playerSourceKey) {
+        val mainHandler = Handler(android.os.Looper.getMainLooper())
+        AnimeShaderStatusTracker { status -> mainHandler.post { animeEnhancementStatus = status } }
+    }
+    val exoVideoEffects = remember(playerSourceKey) { ExoVideoEffectsHolder() }
     val playbackDiagnostics = remember(playerSourceKey) { PlaybackDiagnostics() }
     var subtitleDelayMs by remember(playerSourceKey) { mutableStateOf(0) }
     var selectedExternalSubtitleMimeType by remember(playerSourceKey) { mutableStateOf<String?>(null) }
@@ -309,22 +404,31 @@ private fun ExoPlayerSurface(
     val audioAmplificationDb = remember { AtomicInteger(AUDIO_AMPLIFICATION_MIN_DB) }
     val centerMixLevelDb = remember { AtomicInteger(0) }
     // Starts at the saved level so the first audio of the session already has it.
-    val nightMode = remember { AtomicReference(playerSettings.nightMode) }
+    val nightMode = remember { AtomicReference(playerSettings.effectiveNightMode) }
     // The current player's FFmpeg audio renderer, for center mix changes during playback.
     val ffmpegAudioRenderer = remember { AtomicReference<FfmpegAudioRenderer?>(null) }
+    val cueNormalizingOutputRef = remember(playerSourceKey) { AtomicReference<CueNormalizingTextOutput?>(null) }
     val latestExternalSubtitleMimeType = rememberUpdatedState(selectedExternalSubtitleMimeType)
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
     var videoAspectRatio by remember(playerSourceKey) { mutableStateOf(0f) }
     val latestVideoAspectRatio = rememberUpdatedState(videoAspectRatio)
+    val latestControlsVisible = rememberUpdatedState(controlsVisible)
     var currentSubtitleStyle by remember { mutableStateOf(SubtitleStyleState.DEFAULT) }
     val subtitlePresenter = remember(playerSourceKey) { SubtitleCuePresenter { currentSubtitleStyle } }
     var sidecarControllerRef by remember { mutableStateOf<SidecarSubtitleController?>(null) }
     val subtitleStyleGuard = remember { SubtitleStyleGuard() }
     var decoderPriorityOverride by remember(playerSourceKey) { mutableStateOf<Int?>(null) }
     var fallbackStartPositionMs by remember(playerSourceKey) { mutableStateOf<Long?>(null) }
+    var initializedVideoDecoderName by remember(playerSourceKey) { mutableStateOf<String?>(null) }
+    var initializedAudioDecoderName by remember(playerSourceKey) { mutableStateOf<String?>(null) }
+    var playerChapters by remember(playerSourceKey) { mutableStateOf<List<PlayerChapter>>(emptyList()) }
+    var chaptersProbeDone by remember(playerSourceKey) { mutableStateOf(false) }
     var playbackResumeGeneration by remember(playerSourceKey) { mutableStateOf(0) }
     val stallSession = remember(playerSourceKey) { PlaybackReopenSession(initialPositionMs) }
     val effectiveDecoderPriority = decoderPriorityOverride ?: playerSettings.decoderPriority
+    val volumeBoostAudioProcessor = remember(playerSourceKey) {
+        PlayerOutputAudioProcessor(stereoDownmixEnabled = !playerSettings.androidAudioPassthroughEnabled)
+    }
 
     var resolvedMediaItem by remember(playerSourceKey, externalSubtitles) {
         mutableStateOf(
@@ -343,13 +447,18 @@ private fun ExoPlayerSurface(
                 .build(),
         )
     }
+
+    var probeAttempted by remember(playerSourceKey) { mutableStateOf(false) }
+
     val isLocalFileSource = remember(resolvedMediaItem) {
         resolvedMediaItem.isLocalFileSource()
     }
 
-    val extractorsFactory = remember(sourceUrl) {
+    val extractorsFactory = remember(sourceUrl, liveStream) {
         DefaultExtractorsFactory()
-            .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS)
+            .setTsExtractorFlags(
+                DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS or liveTsExtractorFlags(liveStream),
+            )
             .setTsExtractorTimestampSearchBytes(1500 * TsExtractor.TS_PACKET_SIZE)
             .let { factory -> // AutoSync hook: no observation while disabled.
                 AutoSyncPreferencesRepository.ensureLoaded()
@@ -363,7 +472,10 @@ private fun ExoPlayerSurface(
                     AutoSyncExtractorsFactory(audioDelegate, sourceUrl)
                 } else factory
             }
+            .let { factory -> aiostreamsAss?.extractors(factory) ?: factory }
     }
+    val networkBytesRead = remember(playerSourceKey) { AtomicLong(0L) }
+    val networkSpeedSampler = remember(playerSourceKey) { ByteRateSampler() }
     val dataSourceFactory = remember(
         context,
         sourceUrl,
@@ -371,63 +483,85 @@ private fun ExoPlayerSurface(
         sanitizedSourceResponseHeaders,
         useYoutubeChunkedPlayback,
         externalSubtitles,
-        normalizedStreamType,
-        playerSettings.vodCacheEnabled,
-        playerSettings.vodCacheSizeMode,
-        playerSettings.vodCacheSizeMb,
+        liveStream,
     ) {
         val loopbackSource = isLoopbackPlaybackSource(sourceUrl)
-        val upstream = PlatformPlaybackDataSourceFactory.create(
+        PlatformPlaybackDataSourceFactory.create(
             context = context,
             defaultRequestHeaders = sanitizedSourceHeaders,
             defaultResponseHeaders = sanitizedSourceResponseHeaders,
             useYoutubeChunkedPlayback = useYoutubeChunkedPlayback,
             useLongReadTimeout = loopbackSource,
             externalSubtitles = externalSubtitles,
-        )
-        val mimeType = playbackMediaItemFromUrl(
-            url = sourceUrl,
-            responseHeaders = sanitizedSourceResponseHeaders,
-            streamType = normalizedStreamType,
-        ).localConfiguration?.mimeType
-        val adaptive = mimeType == MimeTypes.APPLICATION_M3U8 ||
-            mimeType == MimeTypes.APPLICATION_MPD ||
-            mimeType == MimeTypes.APPLICATION_SS
-        // A torrent response that closes early would be stored as the whole file.
-        // The next open past that length then fails before the stream can resume.
-        if (loopbackSource && playerSettings.vodCacheEnabled && !useYoutubeChunkedPlayback && !adaptive) {
-            Log.i(TAG, "Skipping VOD cache for loopback playback")
-        }
-        val media = if (
-            !useVodCacheForSource(
-                vodCacheEnabled = playerSettings.vodCacheEnabled,
-                youtubeChunked = useYoutubeChunkedPlayback,
-                adaptive = adaptive,
-                loopback = loopbackSource,
-            )
-        ) {
-            // upstream ends in a DefaultDataSource, which opens the data: init segment this may add.
-            if (mimeType == MimeTypes.APPLICATION_M3U8) HlsParameterSetInitDataSource.Factory(upstream) else upstream
-        } else {
-            VodCache.wrap(
-                context = context,
-                upstream = upstream,
+        ).let { factory ->
+            val hls = playbackMediaItemFromUrl(
                 url = sourceUrl,
-                enabled = true,
-                sizeMode = playerSettings.vodCacheSizeMode,
-                sizeMb = playerSettings.vodCacheSizeMb,
+                responseHeaders = sanitizedSourceResponseHeaders,
+                streamType = normalizedStreamType,
+            ).localConfiguration?.mimeType == MimeTypes.APPLICATION_M3U8
+            if (hls) HlsParameterSetInitDataSource.Factory(factory) else factory
+        }.withPlaybackBuffering(
+            context = context,
+            settings = playerSettings,
+            // A live channel never ends and never repeats: the VOD disk cache would replay an old
+            // session's bytes and then ask the server for a byte range, and read-ahead only adds delay.
+            bufferedUrls = if (liveStream || useYoutubeChunkedPlayback || isLoopbackPlaybackSource(sourceUrl)) {
+                emptySet()
+            } else {
+                listOfNotNull(sourceUrl, sourceAudioUrl?.takeIf { it.isNotBlank() })
+                    .filter {
+                        isProgressivePlaybackSource(it, sanitizedSourceResponseHeaders, normalizedStreamType)
+                    }
+                    .toSet()
+            },
+        ).countingNetworkBytes(networkBytesRead)
+    }
+    val bluraySession = remember(playerSourceKey, discPlaybackEnabled) {
+        val adaptive = normalizedStreamType in setOf("hls", "m3u8", "dash", "mpd", "smoothstreaming", "ss")
+        if (!discPlaybackEnabled || !sourceAudioUrl.isNullOrBlank() || useYoutubeChunkedPlayback || adaptive) {
+            null
+        } else {
+            BlurayPlaybackSession(
+                sourceUrl = sourceUrl,
+                metadataFactory = PlatformPlaybackDataSourceFactory.create(
+                    context = context,
+                    defaultRequestHeaders = sanitizedSourceHeaders,
+                    defaultResponseHeaders = sanitizedSourceResponseHeaders,
+                    useYoutubeChunkedPlayback = false,
+                    useLongReadTimeout = isLoopbackPlaybackSource(sourceUrl),
+                ),
             )
         }
-        SubtitleRoutingDataSourceFactory(
-            media = media,
-            subtitles = subtitleDataSourceFactory(context, externalSubtitles),
+    }
+    var discSnapshotVersion by remember(playerSourceKey) { mutableStateOf(0) }
+
+    LaunchedEffect(playerSourceKey) {
+        InAppLogger.info(
+            "ExoPlayer/Android",
+            "prepare source url=${InAppLogger.redactUrl(sourceUrl)} audio=${!sourceAudioUrl.isNullOrBlank()} " +
+                "subtitles=${externalSubtitles.size} requestHeaders=${InAppLogger.headerKeys(sanitizedSourceHeaders)} " +
+                "responseHeaderOverrides=${InAppLogger.headerKeys(sanitizedSourceResponseHeaders)} " +
+                "streamType=${normalizedStreamType ?: "unknown"} youtubeChunked=$useYoutubeChunkedPlayback " +
+                "drm=${playbackDrm?.logDescription ?: "none"}",
         )
     }
 
     fun ExoPlayer.setPlaybackMediaItem(videoMediaItem: MediaItem, startPositionMs: Long? = null) {
-        if (!sourceAudioUrl.isNullOrBlank()) {
-            // Keep libass parsing for addon ASS subtitles, like sources the player builds itself.
-            val mediaSourceFactory = getAssMediaSourceFactoryCompat()
+        val discSource = bluraySession?.mediaSource(dataSourceFactory, videoMediaItem)
+        if (discSource != null) {
+            val delayedSource = AudioDelayMediaSource(discSource, audioDelayUs::get)
+            if (startPositionMs != null) {
+                setMediaSource(delayedSource, startPositionMs.coerceAtLeast(0L))
+            } else {
+                setMediaSource(delayedSource)
+            }
+        } else if (!sourceAudioUrl.isNullOrBlank()) {
+            // AIOStreams ASS scripts keep their own parser; otherwise reuse the libass factory so
+            // addon ASS subtitles render the same way as sources the player builds itself.
+            val mediaSourceFactory = aiostreamsAss?.let { ass ->
+                DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+                    .apply { setSubtitleParserFactory(ass.scripts()) }
+            } ?: getAssMediaSourceFactoryCompat()
                 ?: DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory).apply {
                     drmSessionManagerProvider?.let(::setDrmSessionManagerProvider)
                 }
@@ -439,6 +573,13 @@ private fun ExoPlayerSurface(
             } else {
                 setMediaSource(mergedSource)
             }
+        } else if (liveStream) {
+            setMediaSource(
+                AudioDelayMediaSource(
+                    createLiveMediaSource(dataSourceFactory, extractorsFactory, videoMediaItem, drmSessionManagerProvider),
+                    audioDelayUs::get,
+                ),
+            )
         } else if (startPositionMs != null) {
             setMediaItem(videoMediaItem, startPositionMs.coerceAtLeast(0L))
         } else {
@@ -456,17 +597,19 @@ private fun ExoPlayerSurface(
         useYoutubeChunkedPlayback,
         effectiveDecoderPriority,
         initialPositionRequestKey,
-        playerSettings.exoNativeMemoryEnabled,
-        playerSettings.bufferEngineEnabled,
-        playerSettings.minBufferMs,
-        playerSettings.maxBufferMs,
-        playerSettings.bufferForPlaybackMs,
-        playerSettings.bufferForPlaybackAfterRebufferMs,
-        playerSettings.backBufferDurationMs,
-        playerSettings.targetBufferSizeMb,
         videoEffectsNeeded,
+        animeRebuildGeneration,
+        liveStream,
     ) {
-        applyExoPlayerNativeMemory(playerSettings.exoNativeMemoryEnabled)
+        aiostreamsAss?.reset(
+            PlatformPlaybackDataSourceFactory.create(
+                context = context,
+                defaultRequestHeaders = sanitizedSourceHeaders,
+                defaultResponseHeaders = sanitizedSourceResponseHeaders,
+                useYoutubeChunkedPlayback = false,
+                useLongReadTimeout = isLoopbackPlaybackSource(sourceUrl),
+            ),
+        )
         // Bluetooth headphones and speakers are stereo: decode audio with FFmpeg and mix surround
         // down to a clean 2.0, so dialogue keeps its level against music and effects.
         val bluetoothOutput = context.isMediaOutputBluetooth()
@@ -496,6 +639,8 @@ private fun ExoPlayerSurface(
                 latestExternalSubtitleMimeType.value == MimeTypes.TEXT_VTT
             },
             shouldStripSdhProvider = { currentSubtitleStyle.stripSdh },
+            volumeBoostAudioProcessor = volumeBoostAudioProcessor,
+            audioPassthroughEnabled = playerSettings.androidAudioPassthroughEnabled,
             presentCues = { cues ->
                 val format = playerViewRef?.player?.currentTracks?.groups
                     ?.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
@@ -506,6 +651,7 @@ private fun ExoPlayerSurface(
             videoBoundsFractionProvider = {
                 playerViewRef?.videoBoundsFraction(latestVideoAspectRatio.value)
             },
+            onTextOutputCreated = cueNormalizingOutputRef::set,
         )
             .setExtensionRendererMode(effectiveDecoderPriority)
             .setEnableDecoderFallback(true)
@@ -539,18 +685,31 @@ private fun ExoPlayerSurface(
             setParameters(parameters)
         }
 
-        val loadControl = NuvioExoPlayerPerformanceHelper.buildLoadControl(
-            context,
-            PlaybackBufferSettings(
-                enabled = playerSettings.bufferEngineEnabled,
-                minBufferMs = playerSettings.minBufferMs,
-                maxBufferMs = playerSettings.maxBufferMs,
-                bufferForPlaybackMs = playerSettings.bufferForPlaybackMs,
-                bufferForPlaybackAfterRebufferMs = playerSettings.bufferForPlaybackAfterRebufferMs,
-                backBufferDurationMs = playerSettings.backBufferDurationMs,
-                targetBufferSizeMb = playerSettings.targetBufferSizeMb,
-            ),
-            localFileSource = isLocalFileSource,
+        val loadControl = playerSettings.buildPlaybackLoadControl(localFileSource = isLocalFileSource)
+            .let { control -> if (liveStream) LiveStartLoadControl(control) else control }
+
+        val liveAnimeSettings = PlayerSettingsRepository.uiState.value
+        val animeUpscaleEnabled = latestAnimeContent.value && liveAnimeSettings.androidAnimeUpscaleEnabled
+        val animeLineSharpenEnabled = latestAnimeContent.value && liveAnimeSettings.androidAnimeLineSharpenEnabled
+        val animeVideoEffects = if (playerSettings.tunnelingEnabled) {
+            emptyList()
+        } else {
+            AnimeShaders.exoVideoEffects(
+                context = context,
+                upscaleEnabled = animeUpscaleEnabled,
+                lineSharpenEnabled = animeLineSharpenEnabled,
+                statusTracker = animeStatusTracker,
+            )
+        }
+
+        InAppLogger.info(
+            "ExoPlayer/Android",
+            "Initializing ExoPlayer decoderPriority=${effectiveDecoderPriority.decoderPriorityName()} " +
+                "decoderFallback=true tunneling=${playerSettings.tunnelingEnabled} libass=$useLibass " +
+                "libassRenderMode=$libassRenderMode mapDV7ToHevc=${playerSettings.mapDV7ToHevc} " +
+                "animeUpscale=$animeUpscaleEnabled " +
+                "animeLineSharpen=$animeLineSharpenEnabled " +
+                "animeEffects=${animeVideoEffects.isNotEmpty()}",
         )
 
         // Audio focus is handled by PlayerAudioFocus, so a denied request (e.g. during a call)
@@ -585,27 +744,53 @@ private fun ExoPlayerSurface(
                 // On first init videoEffectsNeeded is false. When onTracksChanged
                 // detects a selected ASS track, it flips to true which triggers a
                 // player rebuild via the remember key.
+                var assVideoEffects = emptyList<Effect>()
                 if (videoEffectsNeeded) {
-                    val effectiveMode = if (playerSettings.tunnelingEnabled) "OVERLAY" else playerSettings.libassRenderMode
+                    val effectiveMode = when {
+                        playerSettings.tunnelingEnabled -> "OVERLAY"
+                        animeVideoEffects.isNotEmpty() -> "VIDEO_EFFECT"
+                        else -> playerSettings.libassRenderMode
+                    }
                     if (effectiveMode != "OVERLAY") {
                         builtPlayer.getAssHandlerCompat()?.let { handler ->
-                            builtPlayer.setVideoEffects(
-                                listOf(com.nuvio.tv.libass.media.effect.AssVideoEffectAsync(handler))
-                            )
+                            assVideoEffects = listOf(com.nuvio.tv.libass.media.effect.AssVideoEffectAsync(handler))
                         }
                     }
                 }
+                val videoEffects = animeVideoEffects + assVideoEffects
+                if (videoEffects.isNotEmpty()) {
+                    builtPlayer.setVideoEffects(videoEffects)
+                }
+                exoVideoEffects.update(
+                    pipelineConfigured = videoEffects.isNotEmpty(),
+                    animeBuilt = animeVideoEffects.isNotEmpty(),
+                    upscaleEnabled = animeUpscaleEnabled,
+                    lineSharpenEnabled = animeLineSharpenEnabled,
+                )
             }
         } else {
             val mediaSourceFactory = DefaultMediaSourceFactory(
                 dataSourceFactory,
                 extractorsFactory,
-            ).apply { drmSessionManagerProvider?.let(::setDrmSessionManagerProvider) }
+            )
+            aiostreamsAss?.let { mediaSourceFactory.setSubtitleParserFactory(it.scripts()) }
+            drmSessionManagerProvider?.let(mediaSourceFactory::setDrmSessionManagerProvider)
 
             playerBuilder
                 .setRenderersFactory(renderersFactory)
                 .setMediaSourceFactory(AudioDelayMediaSourceFactory(mediaSourceFactory, audioDelayUs::get))
                 .build()
+                .also { builtPlayer ->
+                    if (animeVideoEffects.isNotEmpty()) {
+                        builtPlayer.setVideoEffects(animeVideoEffects)
+                    }
+                    exoVideoEffects.update(
+                        pipelineConfigured = animeVideoEffects.isNotEmpty(),
+                        animeBuilt = animeVideoEffects.isNotEmpty(),
+                        upscaleEnabled = animeUpscaleEnabled,
+                        lineSharpenEnabled = animeLineSharpenEnabled,
+                    )
+                }
         }
 
         player.applySubtitleTrackPreferences(
@@ -635,10 +820,63 @@ private fun ExoPlayerSurface(
         )
     }
 
+    val exoMediaInfoCache = remember(exoPlayer) { ExoMediaInfoCache() }
+    val liveEdgeRejoin = remember(exoPlayer) { if (liveStream) LiveEdgeRejoin() else null }
+
     fun dispatchExoPlayerSnapshot() {
-        val snapshot = exoPlayer.snapshot()
+        val snapshot = exoPlayer.snapshot(
+            initializedVideoDecoderName,
+            initializedAudioDecoderName,
+            playerChapters,
+            exoMediaInfoCache,
+        ).copy(animeEnhancement = animeEnhancementStatus)
+            .let { base ->
+                val session = bluraySession
+                if (session == null || !session.hasTitles) {
+                    base
+                } else {
+                    val extra = session.isExtraPlaying
+                    base.copy(
+                        isEnded = base.isEnded && !extra,
+                        discTitles = session.titles(),
+                        activeDiscTitleIndex = session.activeIndex,
+                        discExtraPlaying = extra,
+                        discFeaturePositionMs = session.featurePositionMs,
+                    )
+                }
+            }
         latestOnSnapshot.value(snapshot)
         nowPlayingController.syncPlayback(snapshot)
+    }
+
+    LaunchedEffect(exoPlayer, playerSourceKey) {
+        if (chaptersProbeDone || useYoutubeChunkedPlayback) return@LaunchedEffect
+        if (!PlayerSettingsRepository.uiState.value.androidExoChaptersEnabled) return@LaunchedEffect
+        if (!isProgressivePlaybackSource(sourceUrl, sanitizedSourceResponseHeaders, normalizedStreamType)) {
+            return@LaunchedEffect
+        }
+        while (
+            exoPlayer.playbackState != Player.STATE_READY ||
+            exoPlayer.duration == C.TIME_UNSET ||
+            exoPlayer.isCurrentMediaItemLive
+        ) {
+            delay(500)
+        }
+        val chapterDataSourceFactory = PlatformPlaybackDataSourceFactory.create(
+            context = context,
+            defaultRequestHeaders = sanitizedSourceHeaders,
+            defaultResponseHeaders = sanitizedSourceResponseHeaders,
+            useYoutubeChunkedPlayback = false,
+            useLongReadTimeout = isLoopbackPlaybackSource(sourceUrl),
+        )
+        val chapters = withTimeoutOrNull(20_000L) {
+            PlayerChapterReader.read(sourceUrl, chapterDataSourceFactory)
+        }.orEmpty()
+        chaptersProbeDone = true
+        if (chapters.isNotEmpty()) {
+            playerChapters = chapters
+            dispatchExoPlayerSnapshot()
+        }
     }
 
     DisposableEffect(nowPlayingController) {
@@ -662,7 +900,21 @@ private fun ExoPlayerSurface(
         val mediaItem = attachedAddonSubtitleConfig?.let { config ->
             resolvedMediaItem.buildUpon().setSubtitleConfigurations(listOf(config)).build()
         } ?: resolvedMediaItem
+        InAppLogger.info(
+            "ExoPlayer/Android",
+            "load mediaItem uri=${InAppLogger.redactUrl(mediaItem.localConfiguration?.uri?.toString() ?: sourceUrl)} " +
+                "mime=${mediaItem.localConfiguration?.mimeType ?: "unknown"} startPositionMs=${fallbackStartPositionMs ?: 0L}",
+        )
         val requestedStartPositionMs = stallSession.prepareStartPositionMs(fallbackStartPositionMs)
+        val mediaMimeType = mediaItem.localConfiguration?.mimeType
+        if (bluraySession != null && mediaMimeType != MimeTypes.APPLICATION_M3U8 &&
+            mediaMimeType != MimeTypes.APPLICATION_MPD && mediaMimeType != MimeTypes.APPLICATION_SS
+        ) {
+            if (bluraySession.resolveBeforePlayback() != null) {
+                InAppLogger.info("ExoPlayer/Android", "Blu-ray source detected url=${InAppLogger.redactUrl(sourceUrl)}")
+                discSnapshotVersion += 1
+            }
+        }
         playbackDiagnostics.attempt += 1
         playbackDiagnostics.prepareStartedAtMs = SystemClock.elapsedRealtime()
         Log.i(
@@ -675,6 +927,7 @@ private fun ExoPlayerSurface(
         // A Usenet engine link's startup is timed from here to its first frame.
         UsenetPlayback.markStartup(sourceUrl, "prepare")
         exoPlayer.setPlaybackMediaItem(mediaItem, requestedStartPositionMs)
+        exoPlayer.prepare()
         if (!stallSession.isReopening(fallbackStartPositionMs)) {
             initialPositionRequestKey?.let { key ->
                 latestOnInitialPositionHandled.value(
@@ -683,7 +936,6 @@ private fun ExoPlayerSurface(
                 )
             }
         }
-        exoPlayer.prepare()
     }
 
     val pendingSubtitleTrackIndex = remember { mutableListOf<Int>() }
@@ -714,7 +966,7 @@ private fun ExoPlayerSurface(
         sourceUrl = sourceUrl,
         sourceHeaders = sanitizedSourceHeaders,
         externalSubtitles = externalSubtitles,
-        useLibass = useLibass,
+        useLibass = useLibass || useLibmpvAss,
         preferredSubtitleLanguage = playerSettings.preferredSubtitleLanguage,
         onMimeTypeSelected = { selectedExternalSubtitleMimeType = it },
         onSubtitleDelayChanged = { subtitleDelayMs = it },
@@ -731,19 +983,70 @@ private fun ExoPlayerSurface(
         Log.d(TAG, "$reason: preserving audio track index=${selection.index} id=${selection.id}")
     }
 
+    LaunchedEffect(exoPlayer, animeEnhancementStatus, discSnapshotVersion) {
+        dispatchExoPlayerSnapshot()
+    }
+
+    fun playDiscTitle(startPositionMs: Long, reason: String) {
+        val mediaItem = attachedAddonSubtitleConfig?.let { config ->
+            resolvedMediaItem.buildUpon().setSubtitleConfigurations(listOf(config)).build()
+        } ?: resolvedMediaItem
+        InAppLogger.info(
+            "ExoPlayer/Android",
+            "Blu-ray $reason title=${bluraySession?.activeIndex} startPositionMs=$startPositionMs",
+        )
+        exoPlayer.setPlaybackMediaItem(mediaItem, startPositionMs)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
+        discSnapshotVersion += 1
+    }
+
+    fun returnToDiscFeature(reason: String): Boolean {
+        val resumeMs = bluraySession?.returnToFeature() ?: return false
+        playDiscTitle(resumeMs, reason)
+        return true
+    }
+
+    val liveSettings by rememberAnimeToggles()
+    LaunchedEffect(
+        exoPlayer,
+        animeContent,
+        liveSettings.androidAnimeUpscaleEnabled,
+        liveSettings.androidAnimeLineSharpenEnabled,
+    ) {
+        val upscale = animeContent && liveSettings.androidAnimeUpscaleEnabled
+        val sharpen = animeContent && liveSettings.androidAnimeLineSharpenEnabled
+        if (playerSettings.tunnelingEnabled) return@LaunchedEffect
+        if (exoVideoEffects.matches(upscale, sharpen)) return@LaunchedEffect
+        if (!exoVideoEffects.pipelineConfigured && !upscale && !sharpen) {
+            exoVideoEffects.update(
+                pipelineConfigured = false,
+                animeBuilt = false,
+                upscaleEnabled = false,
+                lineSharpenEnabled = false,
+            )
+            return@LaunchedEffect
+        }
+        delay(ANIME_EFFECTS_REBUILD_DEBOUNCE_MS)
+        InAppLogger.info("ExoPlayer/Android", "anime effects changed, rebuilding player upscale=$upscale lineSharpen=$sharpen")
+        preserveAudioSelectionForReload("animeEffectsRebuild")
+        val selectedSubtitle = exoPlayer.currentTracks.selectedTextTrackOrdinal()
+        if (selectedSubtitle >= 0) {
+            pendingSubtitleTrackIndex.clear()
+            pendingSubtitleTrackIndex.add(selectedSubtitle)
+        }
+        if (useLibass && (upscale || sharpen) && !videoEffectsNeeded &&
+            exoPlayer.currentTracks.hasSelectedAssWithoutDolbyVision()
+        ) {
+            videoEffectsNeeded = true
+        }
+        fallbackStartPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+        animeRebuildGeneration += 1
+    }
+
     DisposableEffect(exoPlayer) {
         PlayerPictureInPictureManager.registerPausePlaybackCallback {
             exoPlayer.pause()
-        }
-        PlayerPictureInPictureManager.registerTogglePlaybackCallback {
-            if (exoPlayer.isPlaying) {
-                exoPlayer.pause()
-            } else {
-                if (exoPlayer.playbackState == androidx.media3.common.Player.STATE_ENDED) {
-                    exoPlayer.seekTo(0L)
-                }
-                exoPlayer.play()
-            }
         }
 
         fun reportPlayerError(error: PlaybackException) {
@@ -757,17 +1060,32 @@ private fun ExoPlayerSurface(
                     "Decoder failure (${error.errorCodeName}); retrying with app decoders",
                     error,
                 )
+                InAppLogger.warn(
+                    "ExoPlayer/Android",
+                    "Decoder failure ${error.errorCodeName}; retrying with preferred app decoders. " +
+                        "cause=${error.cause?.let(InAppLogger::throwableSummary) ?: InAppLogger.throwableSummary(error)}",
+                )
                 fallbackStartPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 decoderPriorityOverride = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
                 latestOnError.value(null)
                 return
             }
+            InAppLogger.error(
+                "ExoPlayer/Android",
+                "Playback error code=${error.errorCodeName} message=${error.localizedMessage ?: error.message ?: "unknown"} " +
+                    "cause=${error.cause?.let(InAppLogger::throwableSummary) ?: "none"}",
+            )
             latestOnError.value(runBlocking { error.toDisplayMessage() })
         }
 
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 syncPlayerViewKeepScreenOn()
+                InAppLogger.error(
+                    "ExoPlayer/Android",
+                    "onPlayerError code=${error.errorCodeName} recoverableProbe=${!probeAttempted} " +
+                        "message=${error.localizedMessage ?: error.message ?: "unknown"}",
+                )
                 Log.e(
                     PLAYER_DIAGNOSTIC_TAG,
                     "error attempt=${playbackDiagnostics.attempt} " +
@@ -780,6 +1098,28 @@ private fun ExoPlayerSurface(
                         "causeChain=${diagnosticThrowableChain(error)}",
                     error,
                 )
+
+                if (liveEdgeRejoin?.tryRejoin(error, exoPlayer) == true) {
+                    InAppLogger.warn("ExoPlayer/Android", "Live stream fell behind its window; rejoining the live edge")
+                    latestOnError.value(null)
+                    return
+                }
+
+                if (bluraySession?.isExtraPlaying == true) {
+                    InAppLogger.warn(
+                        "ExoPlayer/Android",
+                        "Blu-ray extra failed code=${error.errorCodeName}; returning to the feature",
+                    )
+                    if (returnToDiscFeature("extra failed")) {
+                        latestOnError.value(null)
+                        Toast.makeText(
+                            context,
+                            runBlocking { getString(Res.string.player_disc_title_failed) },
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        return
+                    }
+                }
 
                 val positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val durationMs = exoPlayer.duration.coerceAtLeast(0L)
@@ -804,16 +1144,48 @@ private fun ExoPlayerSurface(
 
                 val isSourceError = error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW ||
                         error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
-                        error.cause?.toString()?.contains("UnrecognizedInputFormatException") == true
+                        error.cause?.toString()?.contains("UnrecognizedInputFormatException") == true ||
+                        // A channel link often names no format (or the wrong one): the probe reads what the server sends.
+                        (liveStream && error.errorCode in LIVE_PROBE_ERROR_CODES)
 
+                val discSession = bluraySession
+                val isContainerError = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                    error.cause?.toString()?.contains("UnrecognizedInputFormatException") == true
+                if (discSession != null && discSession.canProbeAfterFailure && isContainerError && exoPlayer.duration == C.TIME_UNSET) {
+                    val resumeMs = stallSession.prepareStartPositionMs(fallbackStartPositionMs) ?: positionMs
+                    coroutineScope.launch {
+                        if (discSession.probeAfterFailure() != null) {
+                            InAppLogger.warn(
+                                "ExoPlayer/Android",
+                                "Source error recovered by Blu-ray probe url=${InAppLogger.redactUrl(sourceUrl)}",
+                            )
+                            latestOnError.value(null)
+                            playDiscTitle(resumeMs, "probe")
+                            return@launch
+                        }
+                        handleSourceError(error, isSourceError)
+                    }
+                    return
+                }
+
+                handleSourceError(error, isSourceError)
+            }
+
+            private fun handleSourceError(error: PlaybackException, isSourceError: Boolean) {
                 if (isSourceError && !stallSession.probeAttempted) {
                     stallSession.markMimeProbe()
                     coroutineScope.launch {
                         val probedMime = withContext(Dispatchers.IO) {
                             probeMimeType(sourceUrl, sanitizedSourceHeaders)
                         }
-                        if (probedMime != null) {
+                        if (probedMime != null && probedMime != resolvedMediaItem.localConfiguration?.mimeType) {
                             Log.d(TAG, "Playback failed with source error. Probed MIME type: $probedMime. Retrying...")
+                            InAppLogger.warn(
+                                "ExoPlayer/Android",
+                                "Source error recovered by MIME probe mime=$probedMime url=${InAppLogger.redactUrl(sourceUrl)}",
+                            )
                             resolvedMediaItem = resolvedMediaItem.buildUpon()
                                 .setMimeType(probedMime)
                                 .build()
@@ -837,6 +1209,7 @@ private fun ExoPlayerSurface(
                     else -> "UNKNOWN($playbackState)"
                 }
                 Log.d(TAG, "onPlaybackStateChanged: $stateName")
+                InAppLogger.debug("ExoPlayer/Android", "state=$stateName playWhenReady=${exoPlayer.playWhenReady}")
                 if (playbackState == Player.STATE_READY) UsenetPlayback.markStartup(sourceUrl, "player_ready")
                 Log.i(
                     PLAYER_DIAGNOSTIC_TAG,
@@ -848,11 +1221,18 @@ private fun ExoPlayerSurface(
                         "playWhenReady=${exoPlayer.playWhenReady} " +
                         "terminalError=${exoPlayer.playerError?.errorCodeName ?: "none"}",
                 )
+                if (playbackState == Player.STATE_ENDED && bluraySession?.isExtraPlaying == true &&
+                    returnToDiscFeature("extra ended")
+                ) {
+                    syncPlayerViewKeepScreenOn()
+                    return
+                }
                 if (playbackState == Player.STATE_READY) {
                     fallbackStartPositionMs = null
                     stallSession.onReady()
                     latestOnError.value(null)
                     exoPlayer.logCurrentTracks("STATE_READY")
+                    exoPlayer.logSelectedPlaybackDetails("STATE_READY")
                 }
                 syncPlayerViewKeepScreenOn()
                 dispatchExoPlayerSnapshot()
@@ -863,6 +1243,7 @@ private fun ExoPlayerSurface(
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                InAppLogger.debug("ExoPlayer/Android", "isPlaying=$isPlaying")
                 Log.i(
                     PLAYER_DIAGNOSTIC_TAG,
                     "isPlaying=$isPlaying attempt=${playbackDiagnostics.attempt} " +
@@ -874,6 +1255,12 @@ private fun ExoPlayerSurface(
             }
 
             override fun onRenderedFirstFrame() {
+                InAppLogger.info(
+                    "ExoPlayer/Android",
+                    "firstFrame attempt=${playbackDiagnostics.attempt} " +
+                        "elapsedMs=${diagnosticElapsedSince(playbackDiagnostics.prepareStartedAtMs)} " +
+                        "positionMs=${exoPlayer.currentPosition.coerceAtLeast(0L)}",
+                )
                 Log.i(
                     PLAYER_DIAGNOSTIC_TAG,
                     "firstFrame attempt=${playbackDiagnostics.attempt} " +
@@ -885,14 +1272,29 @@ private fun ExoPlayerSurface(
             }
 
             override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
+                InAppLogger.debug(
+                    "ExoPlayer/Android",
+                    "playbackSpeed=${playbackParameters.speed} pitch=${playbackParameters.pitch}",
+                )
                 dispatchExoPlayerSnapshot()
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
-                latestOnSnapshot.value(exoPlayer.snapshot())
+                InAppLogger.info("ExoPlayer/Android", "videoSize=${videoSize.toLogSummary()}")
                 if (videoSize.width > 0 && videoSize.height > 0) {
-                    videoAspectRatio = videoSize.width.toFloat() / videoSize.height.toFloat()
+                    // Include anamorphic pixel width so fitted subtitle geometry follows
+                    // the display aspect ratio reported by Media3.
+                    videoAspectRatio = (
+                        videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio
+                    ) / videoSize.height.toFloat()
                 }
+                if (exoVideoEffects.pipelineConfigured) {
+                    val sourceFormat = exoPlayer.videoFormat
+                    if (sourceFormat != null && sourceFormat.width > 0 && sourceFormat.height > 0) {
+                        exoPlayer.getAssHandlerCompat()?.setVideoSize(sourceFormat.width, sourceFormat.height)
+                    }
+                }
+                dispatchExoPlayerSnapshot()
                 playerViewRef?.post {
                     playerViewRef?.syncLibassOverlayGeometry()
                 }
@@ -900,8 +1302,10 @@ private fun ExoPlayerSurface(
 
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 Log.d(TAG, "onTracksChanged: ${tracks.groups.size} groups total")
+                InAppLogger.info("ExoPlayer/Android", "tracksChanged groups=${tracks.groups.size}")
                 if (!tracks.isEmpty) UsenetPlayback.markStartup(sourceUrl, "tracks_known")
                 exoPlayer.logCurrentTracks("onTracksChanged")
+                exoPlayer.logSelectedPlaybackDetails("onTracksChanged")
                 pendingAudioTrackSelection.firstOrNull()?.let { selection ->
                     if (tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }) {
                         pendingAudioTrackSelection.clear()
@@ -922,7 +1326,7 @@ private fun ExoPlayerSurface(
                 }
                 // Trigger player rebuild with video effects when ASS track becomes selected
                 // and render mode is VIDEO_EFFECT.
-                if (!videoEffectsNeeded && useLibass && libassRenderMode != "OVERLAY") {
+                if (!videoEffectsNeeded && useLibass && exoVideoEffects.libassRenderMode(libassRenderMode) != "OVERLAY") {
                     val hasSelectedAss = tracks.groups.any { group ->
                         group.isSelected && group.type == C.TRACK_TYPE_TEXT &&
                             (0 until group.length).any { i ->
@@ -960,9 +1364,73 @@ private fun ExoPlayerSurface(
                 }
                 dispatchExoPlayerSnapshot()
             }
-
         }
+
+        val analyticsListener = object : AnalyticsListener {
+            private var lastBandwidthLogUptimeMs = 0L
+
+            override fun onVideoDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long,
+            ) {
+                initializedVideoDecoderName = decoderName
+                InAppLogger.info(
+                    "ExoPlayer/Android",
+                    "videoDecoder=$decoderName acceleration=${decoderName.decoderAccelerationHint()} initMs=$initializationDurationMs",
+                )
+                dispatchExoPlayerSnapshot()
+            }
+
+            override fun onAudioDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long,
+            ) {
+                initializedAudioDecoderName = decoderName
+                InAppLogger.info(
+                    "ExoPlayer/Android",
+                    "audioDecoder=$decoderName acceleration=${decoderName.decoderAccelerationHint()} initMs=$initializationDurationMs",
+                )
+                dispatchExoPlayerSnapshot()
+            }
+
+            override fun onLoadError(
+                eventTime: AnalyticsListener.EventTime,
+                loadEventInfo: LoadEventInfo,
+                mediaLoadData: MediaLoadData,
+                error: IOException,
+                wasCanceled: Boolean,
+            ) {
+                InAppLogger.warn(
+                    "Network/Playback",
+                    "loadError url=${InAppLogger.redactUrl(loadEventInfo.uri.toString())} " +
+                        "type=${mediaLoadData.dataType} trackType=${mediaLoadData.trackType} canceled=$wasCanceled " +
+                        "error=${InAppLogger.throwableSummary(error)}",
+                )
+            }
+
+            override fun onBandwidthEstimate(
+                eventTime: AnalyticsListener.EventTime,
+                totalLoadTimeMs: Int,
+                totalBytesLoaded: Long,
+                bitrateEstimate: Long,
+            ) {
+                val now = SystemClock.uptimeMillis()
+                if (now - lastBandwidthLogUptimeMs < 5_000L) return
+                lastBandwidthLogUptimeMs = now
+                InAppLogger.debug(
+                    "Network/Playback",
+                    "bandwidth bitrate=${bitrateEstimate.formatBitrate()} " +
+                        "totalBytes=${totalBytesLoaded.formatBytes()} loadTimeMs=$totalLoadTimeMs",
+                )
+            }
+        }
+
         exoPlayer.addListener(listener)
+        exoPlayer.addAnalyticsListener(analyticsListener)
         val usenetStartupListener = object : AnalyticsListener {
             override fun onVideoDecoderInitialized(
                 eventTime: AnalyticsListener.EventTime,
@@ -977,8 +1445,8 @@ private fun ExoPlayerSurface(
         exoPlayer.addAnalyticsListener(usenetStartupListener)
         onDispose {
             PlayerPictureInPictureManager.registerPausePlaybackCallback(null)
-            PlayerPictureInPictureManager.registerTogglePlaybackCallback(null)
             exoPlayer.removeListener(listener)
+            exoPlayer.removeAnalyticsListener(analyticsListener)
             exoPlayer.removeAnalyticsListener(usenetStartupListener)
             playerViewRef?.keepScreenOn = false
             subtitleSelectionJob?.cancel()
@@ -990,13 +1458,22 @@ private fun ExoPlayerSurface(
         val activity = context.findActivity()
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> exoPlayer.playWhenReady = latestPlayWhenReady.value
+                Lifecycle.Event.ON_START -> {
+                    InAppLogger.debug(
+                        "ExoPlayer/Android",
+                        "lifecycle ON_START restorePlayWhenReady=${latestPlayWhenReady.value}",
+                    )
+                    exoPlayer.playWhenReady = latestPlayWhenReady.value
+                }
                 Lifecycle.Event.ON_STOP -> {
                     val isInPictureInPicture =
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true
                     val isFinishing = activity?.isFinishing == true
-                    val hasActiveNowPlayingSession = nowPlayingController.isActive
-                    if ((!isInPictureInPicture && !hasActiveNowPlayingSession) || isFinishing) {
+                    InAppLogger.debug(
+                        "ExoPlayer/Android",
+                        "lifecycle ON_STOP pip=$isInPictureInPicture finishing=$isFinishing positionMs=${exoPlayer.currentPosition.coerceAtLeast(0L)}",
+                    )
+                    if (!isInPictureInPicture || isFinishing) {
                         exoPlayer.pause()
                     }
                 }
@@ -1006,35 +1483,26 @@ private fun ExoPlayerSurface(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            InAppLogger.info(
+                "ExoPlayer/Android",
+                "release positionMs=${exoPlayer.currentPosition.coerceAtLeast(0L)} durationMs=${exoPlayer.duration.coerceAtLeast(0L)}",
+            )
             playerViewRef?.releaseLibassOverlay()
-            exoPlayer.releaseWithAssSupportCompat()
-            if (VodCache.playheadBytesProvider != null) {
-                VodCache.playheadBytesProvider = null
-            }
-            VodCache.evictCachedSession()
+            exoPlayer.release()
         }
     }
 
-    DisposableEffect(exoPlayer, playerSettings.vodCacheEnabled) {
-        if (!playerSettings.vodCacheEnabled) {
-            return@DisposableEffect onDispose { }
-        }
-        val provider = {
-            val duration = exoPlayer.duration
-            val position = exoPlayer.currentPosition
-            val bitrate = exoPlayer.videoFormat?.bitrate ?: 0
-            if (duration > 0L && position > 0L && bitrate > 0) {
-                position * bitrate.toLong() / 8_000L
-            } else {
-                0L
-            }
-        }
-        VodCache.playheadBytesProvider = provider
-        onDispose {
-            if (VodCache.playheadBytesProvider === provider) {
-                VodCache.playheadBytesProvider = null
-            }
-        }
+    DisposableEffect(aiostreamsAss) {
+        onDispose { aiostreamsAss?.release() }
+    }
+
+    DisposableEffect(exoPlayer, aiostreamsAss) {
+        aiostreamsAss?.bind(exoPlayer)
+        onDispose { aiostreamsAss?.unbind(exoPlayer) }
+    }
+
+    LaunchedEffect(aiostreamsAss, subtitleDelayMs) {
+        aiostreamsAss?.setSubtitleDelayMs(subtitleDelayMs)
     }
 
     LaunchedEffect(exoPlayer, playWhenReady) {
@@ -1043,53 +1511,68 @@ private fun ExoPlayerSurface(
         dispatchExoPlayerSnapshot()
     }
 
-    val latestChapterSourceUrl = rememberUpdatedState(sourceUrl)
-    val latestChapterSourceHeaders = rememberUpdatedState(sanitizedSourceHeaders)
     LaunchedEffect(exoPlayer) {
         onControllerReady(
             autoSyncCoordinator.wrap(object : PlayerEngineController { // AutoSync hook
                 override val playbackEngine = AndroidPlaybackEngine.ExoPlayer
 
-                private val audioTrackCache = AudioTrackCache()
+                private var lastAppliedVolume: Float? = null
 
+                override fun networkSpeedBytesPerSecond(): Long? =
+                    networkSpeedSampler.sample(networkBytesRead.get(), SystemClock.elapsedRealtime())
+
+                private val audioTrackCache = AudioTrackCache()
                 override fun play() {
+                    InAppLogger.debug("ExoPlayer/Android", "control play positionMs=${exoPlayer.currentPosition.coerceAtLeast(0L)}")
                     exoPlayer.playWhenReady = true
                     exoPlayer.play()
                 }
 
-                // Media3's Matroska extractor skips chapters, so they are read from the file, as in
-                // NuvioTV: when the chapter UI or skip intro needs them, and only for Matroska/WebM,
-                // which spares MP4 and HLS the extra request.
-                override suspend fun getChapters(): List<PlayerChapter> {
-                    val settings = PlayerSettingsRepository.uiState.value
-                    val read = shouldReadExoChapters(
-                        chaptersEnabled = settings.androidExoChaptersEnabled,
-                        skipIntroEnabled = settings.skipIntroEnabled,
-                        containerMimeType = exoPlayer.videoFormat?.containerMimeType,
-                    )
-                    if (!read) return emptyList()
-                    return MatroskaChapterLoader.load(latestChapterSourceUrl.value, latestChapterSourceHeaders.value)
-                }
+                // Fork: ExoPlayer chapters come from PlayerChapterReader (MKV + MP4) through the
+                // playback snapshot, gated by the upstream "Show Chapters" toggle; see the probe
+                // in ExoPlayerSurface. Upstream's MatroskaChapterLoader is not used.
 
                 override fun pause() {
+                    InAppLogger.debug("ExoPlayer/Android", "control pause positionMs=${exoPlayer.currentPosition.coerceAtLeast(0L)}")
                     exoPlayer.pause()
                 }
 
                 override fun seekTo(positionMs: Long) {
-                    exoPlayer.seekTo(positionMs.coerceAtLeast(0L))
+                    val targetMs = positionMs.coerceAtLeast(0L)
+                    InAppLogger.info(
+                        "ExoPlayer/Android",
+                        "control seekTo fromMs=${exoPlayer.currentPosition.coerceAtLeast(0L)} targetMs=$targetMs",
+                    )
+                    exoPlayer.seekTo(targetMs)
                 }
 
                 override fun seekBy(offsetMs: Long) {
-                    exoPlayer.seekTo((exoPlayer.currentPosition + offsetMs).coerceAtLeast(0L))
+                    val currentMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val targetMs = (currentMs + offsetMs).coerceAtLeast(0L)
+                    InAppLogger.info("ExoPlayer/Android", "control seekBy offsetMs=$offsetMs fromMs=$currentMs targetMs=$targetMs")
+                    exoPlayer.seekTo(targetMs)
                 }
 
                 override fun retry() {
+                    InAppLogger.info("ExoPlayer/Android", "control retry positionMs=${exoPlayer.currentPosition.coerceAtLeast(0L)}")
                     exoPlayer.prepare()
                     exoPlayer.playWhenReady = true
                 }
 
                 override fun setPlaybackSpeed(speed: Float) {
+                    InAppLogger.info("ExoPlayer/Android", "control speed=$speed")
                     exoPlayer.setPlaybackSpeed(speed)
+                }
+
+                override fun setVideoZoom(scale: Float) {
+                    val playerView = playerViewRef ?: return
+                    val target = playerView
+                        .findViewById<View>(androidx.media3.ui.R.id.exo_content_frame)
+                        ?: playerView.videoSurfaceView
+                        ?: return
+                    target.scaleX = scale
+                    target.scaleY = scale
+                    playerView.syncLibassOverlayGeometry()
                 }
 
                 override fun updateNowPlayingMetadata(info: PlayerNowPlayingInfo) {
@@ -1100,8 +1583,43 @@ private fun ExoPlayerSurface(
                     nowPlayingController.clear()
                 }
 
+                override fun currentPlayerVolume(): PlayerAudioLevel {
+                    val current = volumeBoostAudioProcessor.level.coerceIn(0f, 2f)
+                    return PlayerAudioLevel(
+                        fraction = current,
+                        isMuted = current <= 0.001f,
+                    )
+                }
+
+                override fun setPlayerVolume(level: Float): PlayerAudioLevel {
+                    val target = level.coerceIn(0f, 2f)
+                    if (target != lastAppliedVolume) {
+                        lastAppliedVolume = target
+                        exoPlayer.volume = 1f
+                        volumeBoostAudioProcessor.level = target
+                    }
+                    return PlayerAudioLevel(
+                        fraction = target,
+                        isMuted = target <= 0.001f,
+                    )
+                }
+
                 override fun getAudioTracks(): List<AudioTrack> =
                     audioTrackCache.tracks(exoPlayer, context)
+
+                override fun selectDiscTitle(index: Int) {
+                    val session = bluraySession ?: return
+                    val startMs = session.select(index, exoPlayer.currentPosition) ?: return
+                    playDiscTitle(startMs, "select")
+                }
+
+                override fun loadDiscTitleDetails() {
+                    val session = bluraySession ?: return
+                    if (!session.hasTitles) return
+                    coroutineScope.launch {
+                        session.loadLanguages { discSnapshotVersion += 1 }
+                    }
+                }
 
                 override suspend fun getMediaInfo(): PlayerMediaInfo {
                     val video = exoPlayer.videoFormat
@@ -1123,6 +1641,10 @@ private fun ExoPlayerSurface(
 
                 override fun getSubtitleTracks(): List<SubtitleTrack> {
                     val tracks = exoPlayer.extractSubtitleTracks(context)
+                    InAppLogger.debug(
+                        "ExoPlayer/Android",
+                        "getSubtitleTracks count=${tracks.size} selected=${tracks.firstOrNull { it.isSelected }?.index ?: -1}",
+                    )
                     Log.d(TAG, "getSubtitleTracks: found ${tracks.size} tracks")
                     tracks.forEach { t ->
                         Log.d(TAG, "  track idx=${t.index} id=${t.id} label='${t.label}' lang=${t.language} selected=${t.isSelected}")
@@ -1131,6 +1653,7 @@ private fun ExoPlayerSurface(
                 }
 
                 override fun selectAudioTrack(index: Int) {
+                    InAppLogger.info("ExoPlayer/Android", "select audio track index=$index")
                     exoPlayer.selectTrackByIndex(C.TRACK_TYPE_AUDIO, index)
                 }
 
@@ -1143,8 +1666,10 @@ private fun ExoPlayerSurface(
                 }
 
                 override fun selectSubtitleTrack(index: Int) {
+                    InAppLogger.info("ExoPlayer/Android", "select subtitle track index=$index")
                     Log.d(TAG, "selectSubtitleTrack: index=$index")
                     sidecarController.stopSidecarAddonSubtitle(clearView = true)
+                    aiostreamsAss?.clearExternal()
                     if (index < 0) {
                         Log.d(TAG, "selectSubtitleTrack: disabling text tracks")
                         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
@@ -1164,7 +1689,23 @@ private fun ExoPlayerSurface(
 
                 override fun setSubtitleUri(url: String) {
                     Log.d(TAG, "setSubtitleUri: url=${url.redactedForLogs()}")
+                    InAppLogger.info("ExoPlayer/Android", "set external subtitle url=${InAppLogger.redactUrl(url)}")
                     subtitleSelectionJob?.cancel()
+                    if (aiostreamsAss != null && PlayerSubtitleUtils.mimeTypeFromUrl(url) == MimeTypes.TEXT_SSA) {
+                        sidecarController.stopSidecarAddonSubtitle(clearView = true)
+                        val headers = externalSubtitles.firstOrNull { it.url == url }?.headers.orEmpty()
+                        subtitleSelectionJob = coroutineScope.launch {
+                            if (aiostreamsAss.showExternal(url, headers)) {
+                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                    .buildUpon()
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                    .build()
+                            } else {
+                                InAppLogger.warn("ExoPlayer/Android", "libmpv ASS could not load url=${InAppLogger.redactUrl(url)}")
+                            }
+                        }
+                        return
+                    }
                     if (sidecarController.canAttachAddonSubtitleViaSidecar(url, useLibass)) {
                         Log.d(TAG, "setSubtitleUri: using buffer-preserving sidecar for url=${url.redactedForLogs()}")
                         val headers = externalSubtitles.firstOrNull { it.url == url }?.headers.orEmpty()
@@ -1187,11 +1728,16 @@ private fun ExoPlayerSurface(
                         val wasPlaying = exoPlayer.isPlaying
                         val currentMediaItem = exoPlayer.currentMediaItem ?: run {
                             Log.e(TAG, "setSubtitleUri: currentMediaItem is null, aborting")
+                            InAppLogger.warn("ExoPlayer/Android", "set external subtitle aborted: currentMediaItem is null")
                             return@launch
                         }
                         preserveAudioSelectionForReload("setSubtitleUri")
                         val resolvedMime = PlayerSubtitleUtils.mimeTypeFromUrl(url)
                         selectedExternalSubtitleMimeType = resolvedMime
+                        InAppLogger.info(
+                            "ExoPlayer/Android",
+                            "external subtitle resolved mime=$resolvedMime positionMs=$currentPosition wasPlaying=$wasPlaying",
+                        )
                         Log.d(TAG, "setSubtitleUri: currentPosition=$currentPosition, wasPlaying=$wasPlaying")
                         val subtitleConfig = MediaItem.SubtitleConfiguration.Builder(markedSubtitleUri(url))
                             .setId(addonSubtitleTrackId(url))
@@ -1224,13 +1770,18 @@ private fun ExoPlayerSurface(
 
                 override fun clearExternalSubtitle() {
                     Log.d(TAG, "clearExternalSubtitle called")
+                    InAppLogger.info("ExoPlayer/Android", "clear external subtitle")
                     subtitleSelectionJob?.cancel()
                     sidecarController.stopSidecarAddonSubtitle(clearView = true)
+                    aiostreamsAss?.clearExternal()
                     selectedExternalSubtitleMimeType = null
                     attachedAddonSubtitleConfig = null
                     val currentPosition = exoPlayer.currentPosition
                     val wasPlaying = exoPlayer.isPlaying
-                    val currentMediaItem = exoPlayer.currentMediaItem ?: return
+                    val currentMediaItem = exoPlayer.currentMediaItem ?: run {
+                        InAppLogger.warn("ExoPlayer/Android", "clear external subtitle aborted: currentMediaItem is null")
+                        return
+                    }
                     if (currentMediaItem.localConfiguration?.subtitleConfigurations?.isNotEmpty() == true) {
                         preserveAudioSelectionForReload("clearExternalSubtitle")
                         val newMediaItem = currentMediaItem.buildUpon()
@@ -1247,13 +1798,18 @@ private fun ExoPlayerSurface(
 
                 override fun clearExternalSubtitleAndSelect(trackIndex: Int) {
                     Log.d(TAG, "clearExternalSubtitleAndSelect: trackIndex=$trackIndex")
+                    InAppLogger.info("ExoPlayer/Android", "clear external subtitle and select builtInIndex=$trackIndex")
                     subtitleSelectionJob?.cancel()
                     sidecarController.stopSidecarAddonSubtitle(clearView = true)
+                    aiostreamsAss?.clearExternal()
                     selectedExternalSubtitleMimeType = null
                     attachedAddonSubtitleConfig = null
                     val currentPosition = exoPlayer.currentPosition
                     val wasPlaying = exoPlayer.isPlaying
-                    val currentMediaItem = exoPlayer.currentMediaItem ?: return
+                    val currentMediaItem = exoPlayer.currentMediaItem ?: run {
+                        InAppLogger.warn("ExoPlayer/Android", "clear external subtitle/select aborted: currentMediaItem is null")
+                        return
+                    }
                     if (currentMediaItem.localConfiguration?.subtitleConfigurations?.isNotEmpty() == true) {
                         pendingSubtitleTrackIndex.clear()
                         pendingSubtitleTrackIndex.add(trackIndex)
@@ -1272,10 +1828,14 @@ private fun ExoPlayerSurface(
                 }
 
                 override fun applySubtitleStyle(style: SubtitleStyleState) {
+                    InAppLogger.debug(
+                        "ExoPlayer/Android",
+                        "apply subtitle style font=${style.fontSizeSp} bold=${style.bold} outline=${style.outlineEnabled}:${style.outlineWidth} bottom=${style.bottomOffset}",
+                    )
                     currentSubtitleStyle = style
                     exoPlayer.getAssHandlerCompat()?.applyAssFontScaleCompat(style.assScale.toFloat())
                     playerViewRef?.subtitleView?.setCues(subtitlePresenter.refresh())
-                    playerViewRef?.applySubtitleStyle(style, pipVideoHeightPx)
+                    playerViewRef?.applySubtitleStyle(style, pipVideoHeightPx, latestControlsVisible.value)
                 }
 
                 override fun applySubtitlePreferences(
@@ -1296,7 +1856,9 @@ private fun ExoPlayerSurface(
                 }
 
                 override fun setSubtitleDelayMs(delayMs: Int) {
-                    subtitleDelayMs = delayMs.coerceIn(SUBTITLE_DELAY_MIN_MS, SUBTITLE_DELAY_MAX_MS)
+                    val targetMs = delayMs.coerceIn(SUBTITLE_DELAY_MIN_MS, SUBTITLE_DELAY_MAX_MS)
+                    InAppLogger.info("ExoPlayer/Android", "set subtitle delay ms=$targetMs")
+                    subtitleDelayMs = targetMs
                     exoPlayer.getAssHandlerCompat()?.let {
                         it.subtitleDelayUs = subtitleDelayMs.toLong() * 1000L
                     }
@@ -1369,33 +1931,51 @@ private fun ExoPlayerSurface(
                     syncLibassOverlay(
                         player = exoPlayer,
                         enabled = useLibass,
-                        renderMode = libassRenderMode,
+                        renderMode = exoVideoEffects.libassRenderMode(libassRenderMode),
                         tunnelingEnabled = playerSettings.tunnelingEnabled,
                     )
+                    aiostreamsAss?.attach(this)
+                    aiostreamsAss?.setStyle(currentSubtitleStyle)
+                    aiostreamsAss?.setControlsVisible(controlsVisible)
                     if (subtitleStyleGuard.shouldApply(this, currentSubtitleStyle, pipVideoHeightPx)) {
-                        applySubtitleStyle(currentSubtitleStyle, pipVideoHeightPx)
+                        applySubtitleStyle(currentSubtitleStyle, pipVideoHeightPx, controlsVisible)
                     }
+                    updateSubtitleBottomPaddingForControls(currentSubtitleStyle, controlsVisible)
                 }
             },
             update = { playerView ->
                 playerView.player = exoPlayer
                 playerView.useController = useNativeController
+                val resizeChanged = playerView.resizeMode != resizeMode.toExoResizeMode()
                 playerView.resizeMode = resizeMode.toExoResizeMode()
                 playerViewRef = playerView
+                if (resizeChanged && !sidecarController.isSidecarActive()) {
+                    cueNormalizingOutputRef.get()?.reapplyCurrentCues()
+                }
                 sidecarController.bindSubtitleView(playerView.subtitleView)
                 syncPlayerViewKeepScreenOn()
                 playerView.syncLibassOverlay(
                     player = exoPlayer,
                     enabled = useLibass,
-                    renderMode = libassRenderMode,
+                    renderMode = exoVideoEffects.libassRenderMode(libassRenderMode),
                     tunnelingEnabled = playerSettings.tunnelingEnabled,
                 )
+                aiostreamsAss?.attach(playerView)
+                aiostreamsAss?.setStyle(currentSubtitleStyle)
+                aiostreamsAss?.setControlsVisible(controlsVisible)
                 if (subtitleStyleGuard.shouldApply(playerView, currentSubtitleStyle, pipVideoHeightPx)) {
-                    playerView.applySubtitleStyle(currentSubtitleStyle, pipVideoHeightPx)
+                    playerView.applySubtitleStyle(currentSubtitleStyle, pipVideoHeightPx, controlsVisible)
                 }
+                playerView.updateSubtitleBottomPaddingForControls(currentSubtitleStyle, controlsVisible)
             },
         )
-        StyledSubtitleOverlay(subtitlePresenter.cues, currentSubtitleStyle)
+        StyledSubtitleOverlay(
+            subtitlePresenter.cues,
+            currentSubtitleStyle,
+            videoAspectRatio = videoAspectRatio,
+            videoResizeMode = resizeMode,
+            controlsVisible = controlsVisible,
+        )
     }
 }
 
@@ -1412,7 +1992,11 @@ private fun LibmpvPlayerSurface(
     videoOutput: AndroidLibmpvVideoOutput,
     hardwareDecodingEnabled: Boolean,
     yuv420pEnabled: Boolean,
+    animeUpscaleEnabled: Boolean,
+    animeLineSharpenEnabled: Boolean,
+    animeContent: Boolean,
     preferredSubtitleLanguage: String?,
+    controlsVisible: Boolean,
     onControllerReady: (PlayerEngineController) -> Unit,
     onSnapshot: (PlayerPlaybackSnapshot) -> Unit,
     onError: (String?) -> Unit,
@@ -1487,8 +2071,7 @@ private fun LibmpvPlayerSurface(
                     val isInPictureInPicture =
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true
                     val isFinishing = activity?.isFinishing == true
-                    val hasActiveNowPlayingSession = nowPlayingController?.isActive == true
-                    if ((!isInPictureInPicture && !hasActiveNowPlayingSession) || isFinishing) {
+                    if (!isInPictureInPicture || isFinishing) {
                         view.setPaused(true)
                     }
                 }
@@ -1540,6 +2123,9 @@ private fun LibmpvPlayerSurface(
                 }
             }
             override fun eventProperty(property: String, value: String) {
+                if (property == "video-codec" || property == "audio-codec" || property == "hwdec-current") {
+                    InAppLogger.info("MPV/Android", "$property=$value")
+                }
                 if (property == "sub-text" || property == "sid") view.updateStyledSubtitle()
             }
             override fun eventProperty(property: String, value: Double) {
@@ -1548,10 +2134,15 @@ private fun LibmpvPlayerSurface(
                 }
             }
             override fun eventProperty(property: String, value: MPVNode) {
-                if (property == "track-list") {
-                    view.refreshTracks(context)
-                    view.updateStyledSubtitle()
-                    dispatchSnapshot()
+                when (property) {
+                    "track-list" -> {
+                        InAppLogger.info("MPV/Android", "track-list updated")
+                        view.refreshTracks(context)
+                        view.updateStyledSubtitle()
+                        dispatchSnapshot()
+                    }
+                    "video-params" -> InAppLogger.info("MPV/Android", "videoParams=${value.toMpvNodeSummary()}")
+                    "audio-params" -> InAppLogger.info("MPV/Android", "audioParams=${value.toMpvNodeSummary()}")
                 }
             }
             override fun event(eventId: Int, data: MPVNode) {
@@ -1579,6 +2170,10 @@ private fun LibmpvPlayerSurface(
                             view.attachStartupSubtitles()
                         }
                         coroutineScope.launch(Dispatchers.Main.immediate) {
+                            InAppLogger.info(
+                                "MPV/Android",
+                                "event=$eventId playback ready ${view.playbackDiagnosticsForLogs()}",
+                            )
                             latestOnError.value(null)
                             val snapshot = view.snapshot()
                             Log.i(
@@ -1608,6 +2203,7 @@ private fun LibmpvPlayerSurface(
                                     "durationMs=${snapshot.durationMs} eof=${snapshot.isEnded} " +
                                     "data=${diagnosticPlayerMessage(endFileJson)}",
                             )
+                            InAppLogger.info("MPV/Android", "event=end-file")
                             if (endReason.equals("error", ignoreCase = true)) {
                                 val logLine = capturedLogLine ?: errorLog.logLine()
                                 val httpCode = mpvHttpStatusCode(logLine)
@@ -1662,6 +2258,9 @@ private fun LibmpvPlayerSurface(
         }
         val logObserver = object : MPV.LogObserver {
             override fun logMessage(prefix: String, level: Int, text: String) {
+                if (prefix == "af" || prefix == "lavfi" || prefix.startsWith("af/") || text.contains("acompressor")) {
+                    InAppLogger.warn("Player/NightMode", "mpv $prefix: ${text.trim()}")
+                }
                 Log.w(
                     PLAYER_DIAGNOSTIC_TAG,
                     "mpv_log level=$level prefix=${diagnosticPlayerMessage(prefix)} " +
@@ -1683,22 +2282,8 @@ private fun LibmpvPlayerSurface(
         PlayerPictureInPictureManager.registerPausePlaybackCallback {
             view.setPaused(true)
         }
-        PlayerPictureInPictureManager.registerTogglePlaybackCallback {
-            coroutineScope.launch {
-                val snapshot = view.snapshot()
-                if (snapshot.isPlaying) {
-                    view.setPaused(true)
-                } else {
-                    if (snapshot.isEnded) {
-                        view.seekToMs(0L)
-                    }
-                    view.setPaused(false)
-                }
-            }
-        }
         onDispose {
             PlayerPictureInPictureManager.registerPausePlaybackCallback(null)
-            PlayerPictureInPictureManager.registerTogglePlaybackCallback(null)
             view.keepScreenOn = false
         }
     }
@@ -1726,6 +2311,22 @@ private fun LibmpvPlayerSurface(
         )
     }
 
+    val liveAnimeSettings by rememberAnimeToggles()
+    LaunchedEffect(
+        playerViewRef,
+        animeContent,
+        liveAnimeSettings.androidAnimeUpscaleEnabled,
+        liveAnimeSettings.androidAnimeLineSharpenEnabled,
+    ) {
+        val view = playerViewRef ?: return@LaunchedEffect
+        val paths = AnimeShaders.mpvShaderPaths(
+            context = context,
+            upscaleEnabled = animeContent && liveAnimeSettings.androidAnimeUpscaleEnabled,
+            lineSharpenEnabled = animeContent && liveAnimeSettings.androidAnimeLineSharpenEnabled,
+        )
+        view.setAnimeShaderPaths(paths)
+    }
+
     LaunchedEffect(playerViewRef, playWhenReady) {
         val view = playerViewRef ?: return@LaunchedEffect
         view.setPaused(!latestPlayWhenReady.value)
@@ -1737,6 +2338,18 @@ private fun LibmpvPlayerSurface(
 
     LaunchedEffect(playerViewRef, resizeMode) {
         playerViewRef?.applyResizeMode(resizeMode)
+    }
+
+    LaunchedEffect(playerViewRef, controlsVisible) {
+        playerViewRef?.setControlsVisible(controlsVisible)
+    }
+
+    LaunchedEffect(playerViewRef) {
+        val view = playerViewRef ?: return@LaunchedEffect
+        PlayerSettingsRepository.uiState
+            .map { it.effectiveNightMode }
+            .distinctUntilChanged()
+            .collect { view.applyNightMode(it) }
     }
 
     LaunchedEffect(playerViewRef, sourceUrl, sourceAudioUrl, sanitizedSourceHeaders, externalSubtitles) {
@@ -1878,6 +2491,11 @@ private fun LibmpvPlayerSurface(
                     videoOutput = videoOutput,
                     hardwareDecodingEnabled = hardwareDecodingEnabled,
                     yuv420pEnabled = yuv420pEnabled,
+                    animeShaderPaths = AnimeShaders.mpvShaderPaths(
+                        context = viewContext,
+                        upscaleEnabled = animeUpscaleEnabled,
+                        lineSharpenEnabled = animeLineSharpenEnabled,
+                    ),
                 ).apply {
                     layoutParams = android.view.ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
                     keepScreenOn = false
@@ -1886,21 +2504,32 @@ private fun LibmpvPlayerSurface(
                         initialize(viewContext.filesDir.path, viewContext.cacheDir.path)
                     }.onFailure { error ->
                         Log.e(TAG, "Failed to initialize libmpv", error)
+                        InAppLogger.error("MPV/Android", "Failed to initialize libmpv: ${error.localizedMessage ?: error::class.simpleName.orEmpty()}")
                         latestOnError.value(error.localizedMessage ?: "libmpv unavailable")
                     }
+                    setControlsVisible(controlsVisible)
                     playerViewRef = this
                 }
             },
             update = { view ->
                 playerViewRef = view
                 view.applyResizeMode(resizeMode)
+                view.setControlsVisible(controlsVisible)
             },
             onRelease = { view ->
                 if (playerViewRef === view) playerViewRef = null
                 view.releaseMpv()
             },
         )
-        playerViewRef?.let { view -> StyledSubtitleOverlay(view.subtitleCues, view.subtitleStyle) }
+        playerViewRef?.let { view ->
+            StyledSubtitleOverlay(
+                view.subtitleCues,
+                view.subtitleStyle,
+                videoAspectRatio = view.subtitleVideoAspectRatio,
+                videoResizeMode = resizeMode,
+                controlsVisible = controlsVisible,
+            )
+        }
     }
 }
 
@@ -1913,10 +2542,25 @@ private tailrec fun Context.findActivity(): Activity? =
 
 private class NuvioLibmpvView(
     context: Context,
-    videoOutput: AndroidLibmpvVideoOutput,
+    private val videoOutput: AndroidLibmpvVideoOutput,
     private val hardwareDecodingEnabled: Boolean,
     private val yuv420pEnabled: Boolean,
+    private val animeShaderPaths: List<String>,
 ) : MpvSurfaceView(context, videoOutput.mpvValue), MpvAudioSyncHost {
+    @Volatile
+    private var activeAnimeShaderPaths = animeShaderPaths
+
+    fun setAnimeShaderPaths(paths: List<String>) {
+        if (paths == activeAnimeShaderPaths) return
+        activeAnimeShaderPaths = paths
+        InAppLogger.info(
+            "MPV/Android",
+            "anime shaders updated live: ${paths.joinToString(",") { it.substringAfterLast('/') }.ifEmpty { "none" }}",
+        )
+        executeMpv {
+            mpv.setPropertyString("glsl-shaders", paths.joinToString(":"))
+        }
+    }
     private var currentSourceUrl: String? = null
     private var currentSourceAudioUrl: String? = null
     private var originalRequestHeaders: Map<String, String> = emptyMap()
@@ -1927,6 +2571,18 @@ private class NuvioLibmpvView(
     private var currentExternalSubtitles: List<com.nuvio.app.features.streams.StreamSubtitle> = emptyList()
     @Volatile
     private var latestSnapshot = PlayerPlaybackSnapshot()
+
+    val subtitleVideoAspectRatio: Float
+        get() = latestSnapshot.let { snapshot ->
+            if (snapshot.videoWidth > 0 && snapshot.videoHeight > 0) {
+                snapshot.videoWidth.toFloat() / snapshot.videoHeight.toFloat()
+            } else {
+                0f
+            }
+        }
+
+    @Volatile
+    private var libmpvVolumeLevel = 1f
     /** mpv has opened the current file and read its tracks. */
     @Volatile
     private var fileLoaded = false
@@ -1946,6 +2602,38 @@ private class NuvioLibmpvView(
     private var appliedAssScale = 1.0
     private var appliedAssBold: Boolean? = null
     private var appliedSubPos: Int? = null
+    private var appliedResizeMode = PlayerResizeMode.Fit
+    private var appliedVideoZoomScale = 1f
+    private var appliedAssForceMargins: Boolean? = null
+    @Volatile
+    private var controlsOverlayVisible = false
+
+    fun setControlsVisible(visible: Boolean) {
+        if (controlsOverlayVisible == visible) return
+        controlsOverlayVisible = visible
+        executeMpv {
+            applyMpvSubPosLocked(appliedAssOverride, visible)
+        }
+    }
+
+    private fun applyAssForceMarginsLocked() {
+        val forceMargins = resolveMpvAssForceMargins(appliedResizeMode, appliedVideoZoomScale)
+        if (appliedAssForceMargins != forceMargins) {
+            mpv.setPropertyString("sub-ass-force-margins", if (forceMargins) "yes" else "no")
+            appliedAssForceMargins = forceMargins
+        }
+    }
+
+    private fun applyMpvSubPosLocked(
+        assOverride: String? = appliedAssOverride,
+        controlsOpen: Boolean = controlsOverlayVisible,
+    ) {
+        val subPos = resolveMpvSubPos(appliedSubtitleStyle, assOverride, controlsOpen)
+        if (appliedSubPos != subPos) {
+            mpv.setPropertyInt("sub-pos", subPos)
+            appliedSubPos = subPos
+        }
+    }
 
     fun updateStyledSubtitle() {
         executeMpv {
@@ -1961,11 +2649,7 @@ private class NuvioLibmpvView(
                 mpv.setPropertyDouble("sub-scale", scale)
                 appliedAssScale = scale
             }
-            val subPos = if (assOverride == "scale") 100 else (100 - style.bottomOffset / 10).coerceIn(0, 100)
-            if (appliedSubPos != subPos) {
-                mpv.setPropertyInt("sub-pos", subPos)
-                appliedSubPos = subPos
-            }
+            applyMpvSubPosLocked(assOverride, controlsOverlayVisible)
             val assBold = style.bold.takeIf { assOverride == "force" }
             if (appliedAssBold != assBold) {
                 if (assBold == null) {
@@ -1975,7 +2659,7 @@ private class NuvioLibmpvView(
                 }
                 appliedAssBold = assBold
             }
-            val styled = style.usesStyledOverlay && SubtitleRendering.supportsTextOverlay(codec)
+            val styled = style.requiresComposeStyledOverlay && SubtitleRendering.supportsTextOverlay(codec)
             if (styled != styledSubtitleVisible) {
                 mpv.setPropertyBoolean("sub-visibility", !styled)
                 styledSubtitleVisible = styled
@@ -1996,6 +2680,11 @@ private class NuvioLibmpvView(
     }
 
     override fun initOptions() {
+        InAppLogger.info(
+            "MPV/Android",
+            "Initializing libmpv vo=${videoOutput.mpvValue} hwdec=${if (hardwareDecodingEnabled) "auto" else "no"} yuv420p=$yuv420pEnabled " +
+                "animeShaders=${animeShaderPaths.joinToString(",") { it.substringAfterLast('/') }.ifEmpty { "none" }}",
+        )
         mpv.command("apply-profile", "fast")
         mpv.setOptionString("hwdec", if (hardwareDecodingEnabled) "auto" else "no")
         if (yuv420pEnabled) {
@@ -2007,11 +2696,19 @@ private class NuvioLibmpvView(
         mpv.setOptionString("ytdl", "no").logIfMpvError("ytdl")
         mpv.setOptionString("tls-verify", "yes")
         mpv.setOptionString("tls-ca-file", "${context.filesDir.path}/cacert.pem")
+        mpv.setOptionString("demuxer-lavf-o", MpvBaseDemuxerLavfOptions).logIfMpvError("demuxer-lavf-o")
         mpv.setOptionString("demuxer-max-bytes", "${libmpvCacheBytes()}").logIfMpvError("demuxer-max-bytes")
         mpv.setOptionString("demuxer-max-back-bytes", "${libmpvCacheBytes()}").logIfMpvError("demuxer-max-back-bytes")
         // Room above 100% for the player's amplification (+10 dB is about 316%).
         mpv.setOptionString("volume-max", "$LIBMPV_MAX_VOLUME_PERCENT").logIfMpvError("volume-max")
         mpv.setOptionString("vd-lavc-film-grain", "cpu")
+        mpv.setOptionString("sub-use-margins", "yes").logIfMpvError("sub-use-margins")
+        mpv.setOptionString("sub-ass-force-margins", "no").logIfMpvError("sub-ass-force-margins")
+        mpv.setOptionString("sub-margin-y", "24").logIfMpvError("sub-margin-y")
+        mpv.setOptionString("sub-margin-x", "24").logIfMpvError("sub-margin-x")
+        if (animeShaderPaths.isNotEmpty()) {
+            mpv.setOptionString("glsl-shaders", animeShaderPaths.joinToString(":")).logIfMpvError("glsl-shaders")
+        }
         mpv.setOptionString("sub-ass-override", "no")
         mpv.setPropertyBoolean("keep-open", true)
         mpv.setPropertyBoolean("input-default-bindings", true)
@@ -2030,7 +2727,16 @@ private class NuvioLibmpvView(
             "time-pos" to MPV.mpvFormat.MPV_FORMAT_DOUBLE,
             "demuxer-cache-time" to MPV.mpvFormat.MPV_FORMAT_DOUBLE,
             "speed" to MPV.mpvFormat.MPV_FORMAT_DOUBLE,
+            "video-params/w" to MPV.mpvFormat.MPV_FORMAT_INT64,
+            "video-params/h" to MPV.mpvFormat.MPV_FORMAT_INT64,
+            "video-out-params/w" to MPV.mpvFormat.MPV_FORMAT_INT64,
+            "video-out-params/h" to MPV.mpvFormat.MPV_FORMAT_INT64,
             "track-list" to MPV.mpvFormat.MPV_FORMAT_NODE,
+            "video-codec" to MPV.mpvFormat.MPV_FORMAT_STRING,
+            "audio-codec" to MPV.mpvFormat.MPV_FORMAT_STRING,
+            "hwdec-current" to MPV.mpvFormat.MPV_FORMAT_STRING,
+            "video-params" to MPV.mpvFormat.MPV_FORMAT_NODE,
+            "audio-params" to MPV.mpvFormat.MPV_FORMAT_NODE,
             "sid" to MPV.mpvFormat.MPV_FORMAT_INT64,
             "sub-text" to MPV.mpvFormat.MPV_FORMAT_STRING,
         )
@@ -2060,6 +2766,10 @@ private class NuvioLibmpvView(
                 currentClearKeys = clearKeys
                 currentExternalSubtitles = externalSubtitles
                 if (!sameSource) {
+                    InAppLogger.info(
+                        "MPV/Android",
+                        "loadfile url=${sourceUrl.redactedPlaybackUrlForLogs()} audio=${!sourceAudioUrl.isNullOrBlank()} subtitles=${externalSubtitles.size} playWhenReady=$playWhenReady",
+                    )
                     val effectiveHeaders = PlayerPlaybackNetworking.resolvePlaybackHeadersForUrl(sourceUrl, requestHeaders)
                     currentRequestHeaders = effectiveHeaders
                     startedWithCachedFallbackUa = effectiveHeaders != requestHeaders
@@ -2111,8 +2821,7 @@ private class NuvioLibmpvView(
         val sourceUrl = currentSourceUrl ?: return
         startupAttemptId.incrementAndGet()
         applyRequestHeadersNow(currentRequestHeaders)
-        // Global like the headers, so it is set again (or cleared) before every file.
-        mpv.setPropertyString("demuxer-lavf-o", currentClearKeys?.let(::clearKeyLavfOptions).orEmpty())
+        applyDrmNow(sourceUrl)
         setPausedNow(!playWhenReady)
         mpv.setPropertyString("aid", "auto")
         fileLoaded = false
@@ -2126,6 +2835,22 @@ private class NuvioLibmpvView(
             mpv.command("audio-add", sourceAudioUrl.toMpvSource(), "auto")
         }
         setPausedNow(!playWhenReady)
+    }
+
+    private fun applyDrmNow(sourceUrl: String) {
+        val drm = PlaybackDrmRegistry.forUrl(sourceUrl)
+        if (drm.isUnsupportedByMpv()) {
+            InAppLogger.warn("MPV/Android", "drm=${drm?.logDescription} needs ExoPlayer; libmpv only decrypts ClearKey keys from the playlist")
+        }
+        val streamClearKeys = currentClearKeys?.takeIf { it.isNotBlank() && drm?.hasLocalClearKeys != true }
+        mpv.setPropertyString(
+            "demuxer-lavf-o",
+            if (streamClearKeys != null) {
+                "$MpvBaseDemuxerLavfOptions,${clearKeyLavfOptions(streamClearKeys)}"
+            } else {
+                drm.mpvDemuxerLavfOptions()
+            },
+        )
     }
 
     fun currentStartupAttemptId(): Int = startupAttemptId.get()
@@ -2232,6 +2957,12 @@ private class NuvioLibmpvView(
         }
     }
 
+    @Volatile
+    private var cacheSpeedBytesPerSecond: Long? = null
+
+    private var cachedChapters: List<PlayerChapter> = emptyList()
+    private var cachedChaptersKey: String? = null
+
     private fun readSnapshotNow(): PlayerPlaybackSnapshot {
         val paused = mpv.getPropertyBoolean("pause") ?: true
         val pausedForCache = mpv.getPropertyBoolean("paused-for-cache") ?: false
@@ -2239,6 +2970,9 @@ private class NuvioLibmpvView(
         val ended = mpv.getPropertyBoolean("eof-reached") ?: false
         val seeking = mpv.getPropertyBoolean("seeking") ?: false
         val cacheBufferingState = mpv.getPropertyInt("cache-buffering-state")
+        cacheSpeedBytesPerSecond = mpv.getPropertyInt("cache-speed")
+            ?.takeIf { it >= 0 }
+            ?.toLong()
         val durationMs = mpv.getPropertyDouble("duration").toMillis()
         val positionMs = mpv.getPropertyDouble("time-pos")
             ?.let { timePos ->
@@ -2271,25 +3005,219 @@ private class NuvioLibmpvView(
             playbackSpeed = (mpv.getPropertyDouble("speed") ?: 1.0).toFloat(),
             videoWidth = videoWidth,
             videoHeight = videoHeight,
+            mediaInfoJson = buildLibmpvMediaInfoJson(),
+            chapters = chaptersFor(durationMs),
+            animeEnhancement = AnimeShaders.mpvStatus(
+                context = context,
+                shaderPaths = activeAnimeShaderPaths,
+                videoWidth = mpv.getPropertyInt("video-params/w") ?: 0,
+                videoHeight = mpv.getPropertyInt("video-params/h") ?: 0,
+                outputWidth = mpv.getPropertyInt("osd-width") ?: width,
+                outputHeight = mpv.getPropertyInt("osd-height") ?: height,
+            ),
         )
+    }
+
+    private fun chaptersFor(durationMs: Long): List<PlayerChapter> {
+        if (durationMs <= 0L) return emptyList()
+        val key = "$currentSourceUrl|$durationMs"
+        if (key != cachedChaptersKey) {
+            cachedChaptersKey = key
+            cachedChapters = runCatching { PlayerChapters.normalize(mpvChapters(mpv::getPropertyString)) }.getOrDefault(emptyList())
+        }
+        return cachedChapters
+    }
+
+
+    private fun buildLibmpvMediaInfoJson(): String {
+        return try {
+            val nodes = mpv.getPropertyNode("track-list")?.asArray()?.toList().orEmpty()
+            var videoCodec = mpv.getPropertyString("video-codec").orEmpty()
+            var videoDecoder = ""
+            var dvProfile = ""
+            var codecProfile = ""
+            val filename = currentSourceUrl?.substringBefore('?')?.substringAfterLast('/').orEmpty()
+            val gamma = mpv.getPropertyString("video-params/gamma").orEmpty()
+            val primaries = mpv.getPropertyString("video-params/primaries").orEmpty()
+            val colorLevels = mpv.getPropertyString("video-params/colorlevels").orEmpty()
+            val pixelFormat = mpv.getPropertyString("video-out-params/pixelformat").orEmpty()
+            val videoWidth = mpv.getPropertyInt("video-params/w") ?: 0
+            val videoHeight = mpv.getPropertyInt("video-params/h") ?: 0
+            val fps = mpv.getPropertyDouble("container-fps") ?: 0.0
+            val hwdecCurrent = mpv.getPropertyString("hwdec-current").orEmpty()
+            var hdrFormat = ""
+
+            for (node in nodes) {
+                if (node.nodeString("type") == "video" && node.nodeBoolean("selected") != false) {
+                    videoCodec = node.nodeString("codec") ?: videoCodec
+                    videoDecoder = node.nodeString("decoder-desc").orEmpty()
+                    dvProfile = node.nodeString("dolby-vision-profile")
+                        ?: node.nodeString("dv_profile")
+                        ?: ""
+                    codecProfile = node.nodeString("codec-profile").orEmpty()
+                    val dvLower = dvProfile.lowercase()
+                    val isDolbyVision = dvProfile.isNotBlank() &&
+                        dvLower != "none" &&
+                        dvLower != "unknown" &&
+                        dvLower != "0" &&
+                        dvLower != "false"
+                    if (
+                        isDolbyVision ||
+                        videoCodec.contains("dovi", ignoreCase = true) ||
+                        videoCodec.contains("dvhe", ignoreCase = true) ||
+                        videoCodec.contains("dvh1", ignoreCase = true) ||
+                        videoDecoder.contains("dovi", ignoreCase = true) ||
+                        codecProfile.contains("dovi", ignoreCase = true)
+                    ) {
+                        hdrFormat = "dolby_vision"
+                    }
+                    break
+                }
+            }
+
+            if (hdrFormat.isEmpty()) {
+                hdrFormat = when {
+                    gamma.equals("hlg", ignoreCase = true) -> "hlg"
+                    gamma.equals("pq", ignoreCase = true) -> "hdr"
+                    primaries.equals("bt.2020", ignoreCase = true) ||
+                        primaries.equals("bt.2020nc", ignoreCase = true) -> "hdr"
+                    gamma.equals("sdr", ignoreCase = true) -> "sdr"
+                    else -> ""
+                }
+            }
+
+            var audioCodec = mpv.getPropertyString("audio-codec").orEmpty()
+            var audioDecoder = ""
+            var audioChannels = ""
+            var audioSampleRate = ""
+            var audioLang = ""
+            for (node in nodes) {
+                if (node.nodeString("type") == "audio" && node.nodeBoolean("selected") == true) {
+                    audioCodec = node.nodeString("codec") ?: audioCodec
+                    audioDecoder = node.nodeString("decoder-desc").orEmpty()
+                    val channelCount = node.nodeInt("demux-channel-count") ?: 0
+                    audioChannels = if (channelCount > 0) channelCount.toString() else ""
+                    val sampleRate = node.nodeInt("demux-samplerate") ?: 0
+                    audioSampleRate = if (sampleRate > 0) sampleRate.toString() else ""
+                    audioLang = node.nodeString("lang").orEmpty()
+                    break
+                }
+            }
+
+            val videoBitrate = mpv.getPropertyDouble("video-bitrate") ?: 0.0
+            val audioBitrate = mpv.getPropertyDouble("audio-bitrate") ?: 0.0
+            val videoBitrateKbps = if (videoBitrate.isFinite() && videoBitrate > 0) (videoBitrate / 1000.0).toInt() else 0
+            val audioBitrateKbps = if (audioBitrate.isFinite() && audioBitrate > 0) (audioBitrate / 1000.0).toInt() else 0
+
+            buildString {
+                append('{')
+                appendJsonString("engine", "libmpv")
+                append(',')
+                appendJsonString("filename", filename)
+                append(',')
+                appendJsonString("videoCodec", videoCodec)
+                append(',')
+                appendJsonString("videoDecoder", videoDecoder)
+                append(',')
+                appendJsonString("dvProfile", dvProfile)
+                append(',')
+                appendJsonString("codecProfile", codecProfile)
+                append(',')
+                appendJsonString("hdrFormat", hdrFormat)
+                append(',')
+                appendJsonString("gamma", gamma)
+                append(',')
+                appendJsonString("primaries", primaries)
+                append(',')
+                appendJsonString("colorLevels", colorLevels)
+                append(',')
+                appendJsonString("pixelFormat", pixelFormat)
+                append(',')
+                append("\"videoWidth\":").append(videoWidth).append(',')
+                append("\"videoHeight\":").append(videoHeight).append(',')
+                append("\"fps\":").append(if (fps.isFinite()) fps else 0.0).append(',')
+                appendJsonString("hwdecCurrent", hwdecCurrent)
+                append(',')
+                appendJsonString("audioCodec", audioCodec)
+                append(',')
+                appendJsonString("audioDecoder", audioDecoder)
+                append(',')
+                appendJsonString("audioChannels", audioChannels)
+                append(',')
+                appendJsonString("audioSampleRate", audioSampleRate)
+                append(',')
+                appendJsonString("audioLang", audioLang)
+                append(',')
+                append("\"videoBitrateKbps\":").append(videoBitrateKbps).append(',')
+                append("\"audioBitrateKbps\":").append(audioBitrateKbps)
+                append('}')
+            }
+        } catch (error: Throwable) {
+            InAppLogger.warn("MPV/Android", "Failed to build playback info: ${InAppLogger.throwableSummary(error)}")
+            "{}"
+        }
+    }
+
+    suspend fun playbackDiagnosticsForLogs(): String {
+        if (released.get()) return "released"
+        return withContext(mpvDispatcher) {
+            if (released.get()) {
+                "released"
+            } else {
+                runCatching {
+                    buildString {
+                        append("videoCodec=")
+                        append(mpv.getPropertyString("video-codec") ?: "unknown")
+                        append(" audioCodec=")
+                        append(mpv.getPropertyString("audio-codec") ?: "unknown")
+                        append(" hwdec=")
+                        append(mpv.getPropertyString("hwdec-current") ?: "unknown")
+                        append(" videoParams=")
+                        append(mpv.getPropertyNode("video-params")?.toMpvNodeSummary() ?: "unknown")
+                        append(" audioParams=")
+                        append(mpv.getPropertyNode("audio-params")?.toMpvNodeSummary() ?: "unknown")
+                    }
+                }.getOrDefault("unavailable")
+            }
+        }
+    }
+
+    fun applyNightMode(level: NightMode) {
+        val enabled = level != NightMode.OFF
+        executeMpv {
+            runCatching { mpv.command("af", "remove", PlayerNightMode.MPV_FILTER_LABEL) }
+            if (enabled) {
+                mpv.command("af", "add", PlayerNightMode.mpvFilter(level))
+            }
+            val chain = runCatching { mpv.getPropertyString("af") }.getOrNull()
+            InAppLogger.info("Player/NightMode", "libmpv night mode ${level.settingValue} af=$chain")
+            if (enabled && chain?.contains(PlayerNightMode.MPV_FILTER_LABEL) != true) {
+                InAppLogger.warn("Player/NightMode", "libmpv did not keep the night mode filter; acompressor may be missing from its FFmpeg build")
+            }
+        }
     }
 
     fun applyResizeMode(resizeMode: PlayerResizeMode) {
         executeMpv {
+            appliedResizeMode = resizeMode
             when (resizeMode) {
                 PlayerResizeMode.Fit -> {
+                    mpv.setPropertyString("keepaspect", "yes")
                     mpv.setPropertyDouble("panscan", 0.0)
                     mpv.setPropertyString("video-aspect-override", "no")
                 }
                 PlayerResizeMode.Fill -> {
-                    mpv.setPropertyDouble("panscan", 1.0)
+                    mpv.setPropertyString("keepaspect", "no")
+                    mpv.setPropertyDouble("panscan", 0.0)
                     mpv.setPropertyString("video-aspect-override", "no")
                 }
                 PlayerResizeMode.Zoom -> {
-                    mpv.setPropertyDouble("panscan", 0.5)
+                    mpv.setPropertyString("keepaspect", "yes")
+                    mpv.setPropertyDouble("panscan", 1.0)
                     mpv.setPropertyString("video-aspect-override", "no")
                 }
             }
+            applyAssForceMarginsLocked()
         }
     }
 
@@ -2307,17 +3235,37 @@ private class NuvioLibmpvView(
         object : PlayerEngineController {
             override val playbackEngine = AndroidPlaybackEngine.Libmpv
 
-            override fun play() = setPaused(false)
+            override fun networkSpeedBytesPerSecond(): Long? = cacheSpeedBytesPerSecond
 
-            override fun pause() = setPaused(true)
+            private var lastAppliedVolume: Float? = null
+            private var lastLoggedAudioTracks: String? = null
+            private var lastLoggedSubtitleTracks: String? = null
 
-            override fun seekTo(positionMs: Long) = this@NuvioLibmpvView.seekToMs(positionMs)
+            override fun play() {
+                InAppLogger.debug("MPV/Android", "control play positionMs=${latestSnapshot.positionMs}")
+                setPaused(false)
+            }
 
-            override fun seekBy(offsetMs: Long) = this@NuvioLibmpvView.seekByMs(offsetMs)
+            override fun pause() {
+                InAppLogger.debug("MPV/Android", "control pause positionMs=${latestSnapshot.positionMs}")
+                setPaused(true)
+            }
+
+            override fun seekTo(positionMs: Long) {
+                val targetMs = positionMs.coerceAtLeast(0L)
+                InAppLogger.info("MPV/Android", "control seekTo targetMs=$targetMs")
+                this@NuvioLibmpvView.seekToMs(targetMs)
+            }
+
+            override fun seekBy(offsetMs: Long) {
+                InAppLogger.info("MPV/Android", "control seekBy offsetMs=$offsetMs")
+                this@NuvioLibmpvView.seekByMs(offsetMs)
+            }
 
             override suspend fun getChapters(): List<PlayerChapter> = this@NuvioLibmpvView.readChapters()
 
             override fun retry() {
+                InAppLogger.info("MPV/Android", "control retry url=${InAppLogger.redactUrl(currentSourceUrl)}")
                 onRetry()
                 executeMpv {
                     val sourceUrl = currentSourceUrl
@@ -2337,8 +3285,18 @@ private class NuvioLibmpvView(
             override suspend fun getMediaInfo(): PlayerMediaInfo = mediaInfo()
 
             override fun setPlaybackSpeed(speed: Float) {
+                val target = speed.coerceIn(0.25f, 4f)
+                InAppLogger.info("MPV/Android", "control speed=$target")
+                executeMpv { mpv.setPropertyDouble("speed", target.toDouble()) }
+            }
+
+            override fun setVideoZoom(scale: Float) {
+                val clampedScale = scale.coerceIn(0.25f, 4f)
+                val zoom = kotlin.math.ln(clampedScale.toDouble()) / kotlin.math.ln(2.0)
                 executeMpv {
-                    mpv.setPropertyDouble("speed", speed.coerceIn(0.25f, 4f).toDouble())
+                    appliedVideoZoomScale = clampedScale
+                    mpv.setPropertyDouble("video-zoom", zoom)
+                    applyAssForceMarginsLocked()
                 }
             }
 
@@ -2351,11 +3309,32 @@ private class NuvioLibmpvView(
             }
 
             override fun setMuted(muted: Boolean) {
+                InAppLogger.debug("MPV/Android", "control muted=$muted")
                 executeMpv { mpv.setPropertyBoolean("mute", muted) }
             }
 
-            override fun getAudioTracks(): List<AudioTrack> =
-                latestAudioTracks.mapIndexed { index, track ->
+            override fun currentPlayerVolume(): PlayerAudioLevel = PlayerAudioLevel(
+                fraction = libmpvVolumeLevel,
+                isMuted = libmpvVolumeLevel <= 0.001f,
+            )
+
+            override fun setPlayerVolume(level: Float): PlayerAudioLevel {
+                val target = level.coerceIn(0f, 2f)
+                libmpvVolumeLevel = target
+                if (target != lastAppliedVolume) {
+                    lastAppliedVolume = target
+                    val mpvVolume = (100.0 * playerBoostLinearGain(target).toDouble().pow(1.0 / 3.0))
+                        .coerceIn(0.0, LIBMPV_VOLUME_MAX.toDouble())
+                    executeMpv { mpv.setPropertyDouble("volume", mpvVolume) }
+                }
+                return PlayerAudioLevel(
+                    fraction = target,
+                    isMuted = target <= 0.001f,
+                )
+            }
+
+            override fun getAudioTracks(): List<AudioTrack> {
+                val tracks = latestAudioTracks.mapIndexed { index, track ->
                     AudioTrack(
                         index = index,
                         id = track.id.toString(),
@@ -2364,9 +3343,17 @@ private class NuvioLibmpvView(
                         isSelected = track.isSelected,
                     )
                 }
+                val tracksLog =
+                    "getAudioTracks count=${tracks.size} selected=${tracks.firstOrNull { it.isSelected }?.index ?: -1}"
+                if (tracksLog != lastLoggedAudioTracks) {
+                    lastLoggedAudioTracks = tracksLog
+                    InAppLogger.debug("MPV/Android", tracksLog)
+                }
+                return tracks
+            }
 
-            override fun getSubtitleTracks(): List<SubtitleTrack> =
-                latestSubtitleTracks.mapIndexed { index, track ->
+            override fun getSubtitleTracks(): List<SubtitleTrack> {
+                val tracks = latestSubtitleTracks.mapIndexed { index, track ->
                     SubtitleTrack(
                         index = index,
                         id = track.id.toString(),
@@ -2377,12 +3364,22 @@ private class NuvioLibmpvView(
                         formatBadge = track.formatBadge,
                     )
                 }
+                val tracksLog =
+                    "getSubtitleTracks count=${tracks.size} selected=${tracks.firstOrNull { it.isSelected }?.index ?: -1}"
+                if (tracksLog != lastLoggedSubtitleTracks) {
+                    lastLoggedSubtitleTracks = tracksLog
+                    InAppLogger.debug("MPV/Android", tracksLog)
+                }
+                return tracks
+            }
 
             override fun selectAudioTrack(index: Int) {
+                InAppLogger.info("MPV/Android", "select audio track index=$index")
                 if (index < 0) {
                     executeMpv { mpv.setPropertyString("aid", "no") }
                 } else {
                     latestAudioTracks.getOrNull(index)?.let { track ->
+                        InAppLogger.debug("MPV/Android", "select audio track mpvId=${track.id} label=${track.label}")
                         executeMpv { mpv.setPropertyInt("aid", track.id) }
                     }
                 }
@@ -2399,24 +3396,29 @@ private class NuvioLibmpvView(
             }
 
             override fun selectSubtitleTrack(index: Int) {
+                InAppLogger.info("MPV/Android", "select subtitle track index=$index")
                 if (index < 0) {
                     executeMpv { mpv.setPropertyString("sid", "no") }
                 } else {
                     latestSubtitleTracks.getOrNull(index)?.let { track ->
+                        InAppLogger.debug("MPV/Android", "select subtitle track mpvId=${track.id} label=${track.label}")
                         executeMpv { mpv.setPropertyInt("sid", track.id) }
                     }
                 }
             }
 
             override fun setSubtitleUri(url: String) {
+                InAppLogger.info("MPV/Android", "set external subtitle url=${InAppLogger.redactUrl(url)}")
                 executeMpv { mpv.command("sub-add", url, "select") }
             }
 
             override fun clearExternalSubtitle() {
+                InAppLogger.info("MPV/Android", "clear external subtitle")
                 executeMpv { mpv.setPropertyString("sid", "no") }
             }
 
             override fun clearExternalSubtitleAndSelect(trackIndex: Int) {
+                InAppLogger.info("MPV/Android", "clear external subtitle and select builtInIndex=$trackIndex")
                 selectSubtitleTrack(trackIndex)
             }
 
@@ -2453,17 +3455,27 @@ private class NuvioLibmpvView(
             }
 
             override fun applySubtitleStyle(style: SubtitleStyleState) {
+                InAppLogger.debug(
+                    "MPV/Android",
+                    "apply subtitle style font=${style.fontSizeSp} bold=${style.bold} outline=${style.outlineEnabled}:${style.outlineWidth} bottom=${style.bottomOffset}",
+                )
                 executeMpv {
                     appliedSubtitleStyle = style
                     mpv.setPropertyString("sub-color", style.textColor.toMpvColor())
                     mpv.setPropertyString("sub-back-color", style.backgroundColor.toMpvColor())
-                    mpv.setPropertyString("sub-outline-color", style.outlineColor.toMpvColor())
-                    mpv.setPropertyString("sub-border-color", style.outlineColor.toMpvColor())
+                    val nativeOutlineColor = style.outlineColor.copy(
+                        alpha = style.outlineColor.alpha * style.textColor.alpha *
+                            subtitleOutlineBlurOpacity(style.mpvNativeOutlineBlurLevel),
+                    )
+                    mpv.setPropertyString("sub-outline-color", nativeOutlineColor.toMpvColor())
+                    mpv.setPropertyString("sub-border-color", nativeOutlineColor.toMpvColor())
                     mpv.setPropertyString("sub-border-style", style.toMpvSubtitleBorderStyle())
                     mpv.setPropertyString("sub-bold", if (style.bold) "yes" else "no")
                     mpv.setPropertyInt("sub-font-size", style.toMpvSubtitleFontSize())
                     mpv.setPropertyInt("sub-outline-size", style.toMpvSubtitleOutlineSize())
                     mpv.setPropertyInt("sub-border-size", style.toMpvSubtitleOutlineSize())
+                    // Boost low blur levels so they soften the border instead of only thickening it.
+                    mpv.setPropertyString("sub-blur", style.mpvNativeOutlineBlurAmount.toString())
                     mpv.setPropertyBoolean("sub-filter-sdh", style.stripSdh)
                     mpv.setPropertyBoolean("sub-filter-sdh-harder", style.stripSdh)
                     updateStyledSubtitle()
@@ -2471,11 +3483,10 @@ private class NuvioLibmpvView(
             }
 
             override fun setSubtitleDelayMs(delayMs: Int) {
+                val targetMs = delayMs.coerceIn(SUBTITLE_DELAY_MIN_MS, SUBTITLE_DELAY_MAX_MS)
+                InAppLogger.info("MPV/Android", "set subtitle delay ms=$targetMs")
                 executeMpv {
-                    mpv.setPropertyDouble(
-                        "sub-delay",
-                        delayMs.coerceIn(SUBTITLE_DELAY_MIN_MS, SUBTITLE_DELAY_MAX_MS) / 1000.0,
-                    )
+                    mpv.setPropertyDouble("sub-delay", targetMs / 1000.0)
                 }
             }
 
@@ -2712,6 +3723,119 @@ private data class LibmpvTrack(
     val formatBadge: SubtitleFormatBadge?,
 )
 
+
+private fun ExoPlayer.logSelectedPlaybackDetails(context: String) {
+    val selectedVideo = selectedFormatFor(C.TRACK_TYPE_VIDEO)
+    val selectedAudio = selectedFormatFor(C.TRACK_TYPE_AUDIO)
+    val selectedText = selectedFormatFor(C.TRACK_TYPE_TEXT)
+
+    InAppLogger.info(
+        "ExoPlayer/Android",
+        "selectedTracks context=$context " +
+            "video=${selectedVideo?.toTrackLogSummary(C.TRACK_TYPE_VIDEO) ?: "none"} " +
+            "audio=${selectedAudio?.toTrackLogSummary(C.TRACK_TYPE_AUDIO) ?: "none"} " +
+            "subtitle=${selectedText?.toTrackLogSummary(C.TRACK_TYPE_TEXT) ?: "none"}",
+    )
+}
+
+private fun ExoPlayer.selectedFormatFor(trackType: Int): Format? =
+    currentTracks.groups.firstOrNull { group ->
+        group.type == trackType && group.isSelected && group.mediaTrackGroup.length > 0
+    }?.mediaTrackGroup?.getFormat(0)
+
+private fun Format.toTrackLogSummary(trackType: Int): String =
+    buildString {
+        append("mime=")
+        append(sampleMimeType ?: "unknown")
+        append(" codec=")
+        append(codecs ?: "unknown")
+        if (!id.isNullOrBlank()) append(" id=$id")
+        if (!label.isNullOrBlank()) append(" label=$label")
+        if (!language.isNullOrBlank()) append(" lang=$language")
+        when (trackType) {
+            C.TRACK_TYPE_VIDEO -> {
+                append(" resolution=")
+                append(if (width > 0 && height > 0) "${width}x$height" else "unknown")
+                if (frameRate > 0f) append(" fps=${frameRate.formatOneDecimal()}")
+                if (bitrate > 0) append(" bitrate=${bitrate.toLong().formatBitrate()}")
+                append(" dynamicRange=${dynamicRangeSummary()}")
+            }
+            C.TRACK_TYPE_AUDIO -> {
+                if (channelCount > 0) append(" channels=$channelCount")
+                if (sampleRate > 0) append(" sampleRate=${sampleRate}Hz")
+                if (bitrate > 0) append(" bitrate=${bitrate.toLong().formatBitrate()}")
+            }
+        }
+    }
+
+private fun Format.dynamicRangeSummary(): String {
+    val codecString = codecs.orEmpty().lowercase()
+    if (sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION || codecString.contains("dvhe") || codecString.contains("dvh1")) {
+        return "DolbyVision"
+    }
+    val info = colorInfo ?: return "unknown"
+    return when (info.colorTransfer) {
+        C.COLOR_TRANSFER_ST2084 -> {
+            if (codecString.contains("hdr10+")) "HDR10+" else "HDR10/PQ"
+        }
+        C.COLOR_TRANSFER_HLG -> "HLG"
+        C.COLOR_TRANSFER_SDR -> "SDR"
+        else -> "transfer=${info.colorTransfer} space=${info.colorSpace} range=${info.colorRange}"
+    }
+}
+
+private fun VideoSize.toLogSummary(): String =
+    buildString {
+        append(width)
+        append('x')
+        append(height)
+        if (unappliedRotationDegrees != 0) append(" rotation=$unappliedRotationDegrees")
+        if (pixelWidthHeightRatio != 1f) append(" pixelRatio=${pixelWidthHeightRatio.formatOneDecimal()}")
+    }
+
+private fun Int.decoderPriorityName(): String =
+    when (this) {
+        DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF -> "OFF"
+        DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON -> "ON"
+        DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER -> "PREFER"
+        else -> toString()
+    }
+
+private fun String.decoderAccelerationHint(): String {
+    val value = lowercase()
+    return when {
+        value.contains("omx.google") || value.contains("c2.android") || value.contains("ffmpeg") || value.contains("software") -> "software"
+        value.contains("omx.") || value.contains("c2.") || value.contains("mediacodec") -> "hardware"
+        else -> "unknown"
+    }
+}
+
+private fun Long.formatBitrate(): String =
+    when {
+        this <= 0L -> "unknown"
+        this >= 1_000_000L -> "${(this / 1_000_000.0).formatOneDecimal()}Mbps"
+        this >= 1_000L -> "${(this / 1_000.0).formatOneDecimal()}Kbps"
+        else -> "${this}bps"
+    }
+
+private fun Long.formatBytes(): String =
+    when {
+        this >= 1024L * 1024L -> "${(this / (1024.0 * 1024.0)).formatOneDecimal()}MiB"
+        this >= 1024L -> "${(this / 1024.0).formatOneDecimal()}KiB"
+        else -> "${this}B"
+    }
+
+private fun Float.formatOneDecimal(): String =
+    ((this * 10f).toInt() / 10f).toString()
+
+private fun Double.formatOneDecimal(): String =
+    ((this * 10.0).toInt() / 10.0).toString()
+
+private fun MPVNode.toMpvNodeSummary(): String =
+    runCatching { toString() }
+        .getOrElse { "<unavailable>" }
+        .let { if (it.length <= 240) it else it.take(240) + "…" }
+
 /**
  * Splits `User-Agent` out of [headers] so libmpv receives it via its dedicated `user-agent`
  * property (defaulting to [PlayerPlaybackNetworking.DEFAULT_USER_AGENT]) and never duplicates it
@@ -2741,7 +3865,19 @@ private fun libmpvCacheBytes(): Int =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) 64 * 1024 * 1024 else 32 * 1024 * 1024
 
 private fun Int.logIfMpvError(option: String) {
-    if (this < 0) Log.w(TAG, "libmpv option failed: $option status=$this")
+    if (this < 0) {
+        Log.w(TAG, "libmpv option failed: $option status=$this")
+        InAppLogger.warn("MPV/Android", "libmpv option failed: $option status=$this")
+    }
+}
+
+private fun String.redactedPlaybackUrlForLogs(maxLength: Int = 180): String {
+    val withoutQuery = substringBefore('?')
+    return if (withoutQuery.length <= maxLength) {
+        withoutQuery
+    } else {
+        withoutQuery.take(maxLength) + "…"
+    }
 }
 
 private fun Double?.toMillis(): Long =
@@ -2791,7 +3927,132 @@ private const val MPV_SUBTITLE_FONT_SIZE_MIN = 36
 private const val MPV_SUBTITLE_FONT_SIZE_MAX = 183
 private const val MPV_SUBTITLE_OUTLINE_SIZE_SCALE = 1.5
 
-private fun ExoPlayer.snapshot(): PlayerPlaybackSnapshot {
+private class ExoMediaInfoCache {
+    private var tracks: androidx.media3.common.Tracks? = null
+    private var mediaItem: MediaItem? = null
+    private var videoFormat: androidx.media3.common.Format? = null
+    private var audioFormat: androidx.media3.common.Format? = null
+    private var videoDecoder: String? = null
+    private var audioDecoder: String? = null
+    private var json: String? = null
+
+    fun get(player: ExoPlayer, videoDecoder: String?, audioDecoder: String?): String {
+        val currentTracks = player.currentTracks
+        val currentMediaItem = player.currentMediaItem
+        val currentVideoFormat = player.videoFormat
+        val currentAudioFormat = player.audioFormat
+        val cached = json
+        if (
+            cached != null &&
+            currentTracks === tracks &&
+            currentMediaItem === mediaItem &&
+            currentVideoFormat === videoFormat &&
+            currentAudioFormat === audioFormat &&
+            videoDecoder == this.videoDecoder &&
+            audioDecoder == this.audioDecoder
+        ) {
+            return cached
+        }
+        val built = player.buildExoPlayerMediaInfoJson(videoDecoder, audioDecoder)
+        tracks = currentTracks
+        mediaItem = currentMediaItem
+        videoFormat = currentVideoFormat
+        audioFormat = currentAudioFormat
+        this.videoDecoder = videoDecoder
+        this.audioDecoder = audioDecoder
+        json = built
+        return built
+    }
+}
+
+private data class AnimeToggles(
+    val androidAnimeUpscaleEnabled: Boolean,
+    val androidAnimeLineSharpenEnabled: Boolean,
+)
+
+private fun PlayerSettingsUiState.animeToggles() = AnimeToggles(
+    androidAnimeUpscaleEnabled = androidAnimeUpscaleEnabled,
+    androidAnimeLineSharpenEnabled = androidAnimeLineSharpenEnabled,
+)
+
+@Composable
+private fun rememberAnimeToggles(): androidx.compose.runtime.State<AnimeToggles> {
+    val toggles = remember {
+        PlayerSettingsRepository.uiState
+            .map { it.animeToggles() }
+            .distinctUntilChanged()
+    }
+    return toggles.collectAsState(initial = PlayerSettingsRepository.uiState.value.animeToggles())
+}
+
+private const val ANIME_EFFECTS_REBUILD_DEBOUNCE_MS = 700L
+
+private class ExoVideoEffectsHolder {
+    @Volatile
+    var pipelineConfigured = false
+        private set
+    @Volatile
+    var animeBuilt = false
+        private set
+    @Volatile
+    private var upscaleEnabled = false
+    @Volatile
+    private var lineSharpenEnabled = false
+
+    fun update(
+        pipelineConfigured: Boolean,
+        animeBuilt: Boolean,
+        upscaleEnabled: Boolean,
+        lineSharpenEnabled: Boolean,
+    ) {
+        this.pipelineConfigured = pipelineConfigured
+        this.animeBuilt = animeBuilt
+        this.upscaleEnabled = upscaleEnabled
+        this.lineSharpenEnabled = lineSharpenEnabled
+    }
+
+    fun matches(upscaleEnabled: Boolean, lineSharpenEnabled: Boolean): Boolean =
+        this.upscaleEnabled == upscaleEnabled && this.lineSharpenEnabled == lineSharpenEnabled
+
+    fun libassRenderMode(configuredMode: String): String =
+        if (animeBuilt) "VIDEO_EFFECT" else configuredMode
+}
+
+private fun androidx.media3.common.Tracks.hasSelectedAssWithoutDolbyVision(): Boolean {
+    val hasSelectedAss = groups.any { group ->
+        group.isSelected && group.type == C.TRACK_TYPE_TEXT &&
+            (0 until group.length).any { i ->
+                group.isTrackSelected(i) && group.getTrackFormat(i).isAssSubtitleFormat()
+            }
+    }
+    val hasDvVideo = groups.any { group ->
+        group.isSelected && group.type == C.TRACK_TYPE_VIDEO &&
+            (0 until group.length).any { i ->
+                group.getTrackFormat(i).sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION
+            }
+    }
+    return hasSelectedAss && !hasDvVideo
+}
+
+private fun androidx.media3.common.Tracks.selectedTextTrackOrdinal(): Int {
+    var ordinal = 0
+    var selected = -1
+    for (group in groups) {
+        if (group.type != C.TRACK_TYPE_TEXT) continue
+        for (i in 0 until group.length) {
+            if (group.isTrackSelected(i)) selected = ordinal
+            ordinal++
+        }
+    }
+    return selected
+}
+
+private fun ExoPlayer.snapshot(
+    videoDecoder: String?,
+    audioDecoder: String?,
+    chapters: List<PlayerChapter> = emptyList(),
+    mediaInfoCache: ExoMediaInfoCache? = null,
+): PlayerPlaybackSnapshot {
     val (videoWidth, videoHeight) = videoDimensions()
     val isLoading = playbackState == Player.STATE_IDLE || playbackState == Player.STATE_BUFFERING
     return PlayerPlaybackSnapshot(
@@ -2806,6 +4067,9 @@ private fun ExoPlayer.snapshot(): PlayerPlaybackSnapshot {
         playbackSpeed = playbackParameters.speed,
         videoWidth = videoWidth,
         videoHeight = videoHeight,
+        mediaInfoJson = mediaInfoCache?.get(this, videoDecoder, audioDecoder)
+            ?: buildExoPlayerMediaInfoJson(videoDecoder, audioDecoder),
+        chapters = chapters,
     )
 }
 
@@ -2819,6 +4083,172 @@ private fun ExoPlayer.videoDimensions(): Pair<Int, Int> {
     val ratio = format.pixelWidthHeightRatio
     return if (ratio != 1f) (baseWidth * ratio).roundToInt() to baseHeight else baseWidth to baseHeight
 }
+
+
+private fun ExoPlayer.buildExoPlayerMediaInfoJson(videoDecoder: String?, audioDecoder: String?): String {
+    return try {
+        val videoFormat = selectedPlaybackInfoFormat(C.TRACK_TYPE_VIDEO)
+        val audioFormat = selectedPlaybackInfoFormat(C.TRACK_TYPE_AUDIO)
+        val filename = currentMediaItem
+            ?.localConfiguration
+            ?.uri
+            ?.toString()
+            ?.substringBefore('?')
+            ?.substringAfterLast('/')
+            .orEmpty()
+
+        buildString {
+            append('{')
+            appendJsonString("engine", "ExoPlayer")
+            append(',')
+            appendJsonString("filename", filename)
+            append(',')
+
+            if (videoFormat != null) {
+                val videoCodec = videoFormat.codecs ?: videoFormat.sampleMimeType.orEmpty()
+                appendJsonString("videoCodec", videoCodec)
+                append(',')
+                append("\"videoWidth\":").append(videoFormat.width.coerceAtLeast(0)).append(',')
+                append("\"videoHeight\":").append(videoFormat.height.coerceAtLeast(0)).append(',')
+                append("\"fps\":").append(if (videoFormat.frameRate > 0f) videoFormat.frameRate else 0f).append(',')
+                append("\"videoBitrateKbps\":").append(if (videoFormat.bitrate > 0) videoFormat.bitrate / 1000 else 0).append(',')
+                appendJsonString("videoDecoder", videoDecoder.orEmpty())
+                append(',')
+                appendJsonString("hwdecCurrent", videoDecoder?.decoderAccelerationHint().orEmpty())
+                append(',')
+                appendJsonString("hdrFormat", videoFormat.hdrFormatForPlaybackInfo())
+                append(',')
+                appendJsonString("dvProfile", videoFormat.dolbyVisionProfileForPlaybackInfo())
+                append(',')
+                appendJsonString("codecProfile", videoFormat.sampleMimeType.orEmpty())
+                append(',')
+                appendJsonString("gamma", videoFormat.transferFunctionForPlaybackInfo())
+                append(',')
+                appendJsonString("primaries", videoFormat.colorPrimariesForPlaybackInfo())
+                append(',')
+                appendJsonString("pixelFormat", "")
+                append(',')
+            } else {
+                appendJsonString("videoCodec", "")
+                append(',')
+                append("\"videoWidth\":0,\"videoHeight\":0,\"fps\":0,\"videoBitrateKbps\":0,")
+                appendJsonString("videoDecoder", "")
+                append(',')
+                appendJsonString("hwdecCurrent", "")
+                append(',')
+                appendJsonString("hdrFormat", "")
+                append(',')
+                appendJsonString("dvProfile", "")
+                append(',')
+                appendJsonString("codecProfile", "")
+                append(',')
+                appendJsonString("gamma", "")
+                append(',')
+                appendJsonString("primaries", "")
+                append(',')
+                appendJsonString("pixelFormat", "")
+                append(',')
+            }
+
+            if (audioFormat != null) {
+                val audioCodec = audioFormat.codecs ?: audioFormat.sampleMimeType.orEmpty()
+                appendJsonString("audioCodec", audioCodec)
+                append(',')
+                appendJsonString("audioDecoder", audioDecoder.orEmpty())
+                append(',')
+                appendJsonString("audioChannels", audioFormat.channelCount.takeIf { it > 0 }?.toString().orEmpty())
+                append(',')
+                appendJsonString("audioSampleRate", audioFormat.sampleRate.takeIf { it > 0 }?.toString().orEmpty())
+                append(',')
+                appendJsonString("audioLang", audioFormat.language.orEmpty())
+                append(',')
+                append("\"audioBitrateKbps\":").append(if (audioFormat.bitrate > 0) audioFormat.bitrate / 1000 else 0)
+            } else {
+                appendJsonString("audioCodec", "")
+                append(',')
+                appendJsonString("audioDecoder", "")
+                append(',')
+                appendJsonString("audioChannels", "")
+                append(',')
+                appendJsonString("audioSampleRate", "")
+                append(',')
+                appendJsonString("audioLang", "")
+                append(',')
+                append("\"audioBitrateKbps\":0")
+            }
+            append('}')
+        }
+    } catch (error: Throwable) {
+        InAppLogger.warn("ExoPlayer/Android", "Failed to build playback info: ${InAppLogger.throwableSummary(error)}")
+        "{}"
+    }
+}
+
+private fun ExoPlayer.selectedPlaybackInfoFormat(trackType: Int): Format? {
+    for (group in currentTracks.groups) {
+        if (group.type != trackType || !group.isSelected) continue
+        for (index in 0 until group.length) {
+            if (group.isTrackSelected(index)) {
+                return group.mediaTrackGroup.getFormat(index)
+            }
+        }
+    }
+    return null
+}
+
+private fun Format.hdrFormatForPlaybackInfo(): String {
+    val codecString = codecs.orEmpty().lowercase()
+    if (sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION || codecString.contains("dvhe") || codecString.contains("dvh1")) {
+        return "dolby_vision"
+    }
+    val info = colorInfo ?: return ""
+    return when (info.colorTransfer) {
+        C.COLOR_TRANSFER_ST2084 -> if (codecString.contains("hdr10+")) "hdr10_plus" else "hdr"
+        C.COLOR_TRANSFER_HLG -> "hlg"
+        C.COLOR_TRANSFER_SDR -> "sdr"
+        else -> ""
+    }
+}
+
+private fun Format.dolbyVisionProfileForPlaybackInfo(): String {
+    val codecString = codecs.orEmpty().lowercase()
+    val prefix = when {
+        codecString.contains("dvhe") -> "dvhe"
+        codecString.contains("dvh1") -> "dvh1"
+        else -> return ""
+    }
+    val profile = codecString.substringAfter("$prefix.", missingDelimiterValue = "")
+        .substringBefore('.')
+        .takeIf { it.isNotBlank() }
+    return profile?.toIntOrNull()?.let { "Profile $it" } ?: profile.orEmpty()
+}
+
+private fun Format.transferFunctionForPlaybackInfo(): String =
+    when (colorInfo?.colorTransfer) {
+        C.COLOR_TRANSFER_ST2084 -> "pq"
+        C.COLOR_TRANSFER_HLG -> "hlg"
+        C.COLOR_TRANSFER_SDR -> "sdr"
+        else -> ""
+    }
+
+private fun Format.colorPrimariesForPlaybackInfo(): String =
+    when (colorInfo?.colorSpace) {
+        C.COLOR_SPACE_BT2020 -> "bt.2020"
+        C.COLOR_SPACE_BT709 -> "bt.709"
+        C.COLOR_SPACE_BT601 -> "bt.601"
+        else -> ""
+    }
+
+private fun StringBuilder.appendJsonString(key: String, value: String) {
+    append('"').append(key).append("\":\"").append(value.escapeJson()).append('"')
+}
+
+private fun String.escapeJson(): String =
+    replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t")
 
 private fun ExoPlayer.shouldKeepPlayerScreenOn(): Boolean =
     playerError == null &&
@@ -2905,6 +4335,13 @@ private fun ExoPlayer.restoreTrackSelection(selection: TrackSelectionSnapshot): 
     return selectTrackByIndex(selection.trackType, selection.index)
 }
 
+private val LIVE_PROBE_ERROR_CODES = setOf(
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+    PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+)
+
 private fun PlaybackException.isDecoderFailure(): Boolean =
     errorCode in setOf(
         PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
@@ -2967,7 +4404,20 @@ private fun PlayerView.syncLibassOverlay(
         android.widget.FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
     )
     setTag(R.id.libass_overlay_bound_player, player)
+    ensureLibassOverlayLayoutSync()
     post { syncLibassOverlayGeometry() }
+}
+
+private fun PlayerView.ensureLibassOverlayLayoutSync() {
+    if (getTag(R.id.libass_overlay_layout_listener) != null) return
+    val listener = View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+        if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) {
+            syncLibassOverlayGeometry()
+        }
+    }
+    findViewById<AspectRatioFrameLayout>(androidx.media3.ui.R.id.exo_content_frame)?.addOnLayoutChangeListener(listener)
+    findViewById<android.widget.FrameLayout>(R.id.libass_overlay_container_gl)?.addOnLayoutChangeListener(listener)
+    setTag(R.id.libass_overlay_layout_listener, listener)
 }
 private fun android.widget.FrameLayout.hasAssOverlayChild(): Boolean {
     for (index in 0 until childCount) {
@@ -3055,10 +4505,10 @@ private fun libassOverlayMargins(
         return null
     }
     return LibassOverlayMargins(
-        top = videoBounds.top.roundToInt(),
-        bottom = (overlayHeight - videoBounds.bottom).roundToInt(),
-        left = videoBounds.left.roundToInt(),
-        right = (overlayWidth - videoBounds.right).roundToInt()
+        top = videoBounds.top.roundToInt().coerceAtLeast(0),
+        bottom = (overlayHeight - videoBounds.bottom).roundToInt().coerceAtLeast(0),
+        left = videoBounds.left.roundToInt().coerceAtLeast(0),
+        right = (overlayWidth - videoBounds.right).roundToInt().coerceAtLeast(0),
     )
 }
 
@@ -3076,8 +4526,8 @@ private fun PlayerView.syncLibassOverlayGeometry() {
 
     if (assOverlayView == null || assHandler == null || contentFrame == null) return
 
-    val overlayWidth = overlay?.width ?: 0
-    val overlayHeight = overlay?.height ?: 0
+    val overlayWidth = overlay.width
+    val overlayHeight = overlay.height
     val videoBounds = transformedChildBoundsInParent(contentFrame) ?: return
     val margins = libassOverlayMargins(overlayWidth, overlayHeight, videoBounds) ?: return
 
@@ -3096,22 +4546,59 @@ private fun android.widget.FrameLayout.findAssOverlayChild(): AssSubtitleSurface
     return null
 }
 
+private const val SUBTITLE_CONTROLS_ELEVATION_DP = 108f
+
+private fun PlayerView.resolveSubtitleBottomPaddingFraction(
+    style: SubtitleStyleState,
+    controlsVisible: Boolean,
+): Float {
+    val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+        context.findActivity()?.isInPictureInPictureMode == true
+    val baseBottomPaddingFraction = SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION * 2f / 3f
+    val offsetFraction = (style.bottomOffset / 1000f).coerceIn(0f, 0.2f)
+    val referenceHeightPx = (subtitleView?.height?.takeIf { it > 0 }
+        ?: height.takeIf { it > 0 }
+        ?: resources.displayMetrics.heightPixels).toFloat()
+    val controlsLiftFraction = if (controlsVisible && !inPip && referenceHeightPx > 0f) {
+        (SUBTITLE_CONTROLS_ELEVATION_DP * resources.displayMetrics.density / referenceHeightPx).coerceIn(0f, 0.30f)
+    } else {
+        0f
+    }
+    return (baseBottomPaddingFraction + offsetFraction + controlsLiftFraction).coerceIn(0f, 0.45f)
+}
+
+private fun PlayerView.updateSubtitleBottomPaddingForControls(
+    style: SubtitleStyleState,
+    controlsVisible: Boolean,
+) {
+    val sv = subtitleView ?: return
+    val targetFraction = resolveSubtitleBottomPaddingFraction(style, controlsVisible)
+    val lastFraction = sv.getTag(R.id.subtitle_controls_lift_tag) as? Float
+    if (lastFraction == null || abs(lastFraction - targetFraction) > 0.0005f) {
+        sv.setTag(R.id.subtitle_controls_lift_tag, targetFraction)
+        sv.setBottomPaddingFraction(targetFraction)
+    }
+}
+
 /**
  * [pipVideoHeightPx] is null outside PiP. In PiP it is the video height outside PiP (0 if unknown),
  * so subtitles shrink and grow with the video exactly as it is shown full screen.
  */
-private fun PlayerView.applySubtitleStyle(style: SubtitleStyleState, pipVideoHeightPx: Float? = null) {
+private fun PlayerView.applySubtitleStyle(
+    style: SubtitleStyleState,
+    pipVideoHeightPx: Float? = null,
+    controlsVisible: Boolean = false,
+) {
     (player as? ExoPlayer)?.getAssHandlerCompat()?.applyAssFontScaleCompat(style.assScale.toFloat())
     findViewById<android.widget.FrameLayout>(R.id.libass_overlay_container_gl)
         ?.findAssOverlayChild()
         ?.invalidateSubtitles()
     subtitleView?.apply {
-        val baseBottomPaddingFraction = SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION * 2f / 3f
-        val offsetFraction = (style.bottomOffset / 1000f).coerceIn(0f, 0.2f)
-        val bottomPaddingFraction = (baseBottomPaddingFraction + offsetFraction).coerceIn(0f, 0.4f)
+        val bottomPaddingFraction = resolveSubtitleBottomPaddingFraction(style, controlsVisible)
 
         setApplyEmbeddedStyles(false)
         setApplyEmbeddedFontSizes(false)
+        setTag(R.id.subtitle_controls_lift_tag, bottomPaddingFraction)
         setBottomPaddingFraction(bottomPaddingFraction)
         setStyle(
             CaptionStyleCompat(
@@ -3120,7 +4607,7 @@ private fun PlayerView.applySubtitleStyle(style: SubtitleStyleState, pipVideoHei
                 android.graphics.Color.TRANSPARENT,
                 if (style.outlineEnabled) CaptionStyleCompat.EDGE_TYPE_OUTLINE else CaptionStyleCompat.EDGE_TYPE_NONE,
                 style.outlineColor.toArgb(),
-                if (style.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT,
+                if (style.bold) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT,
             )
         )
         val fontSizeSp = style.fontSizeSp.toFloat()
@@ -3334,9 +4821,14 @@ private fun ExoPlayer.selectTrackByPredicate(
     return false
 }
 
+private val lastInAppTrackDump = java.util.WeakHashMap<ExoPlayer, String>()
+
 private fun ExoPlayer.logCurrentTracks(context: String) {
     Log.d(TAG, "--- logCurrentTracks ($context) ---")
-    Log.d(TAG, "  textDisabled=${trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)}")
+    val textDisabled = trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
+    Log.d(TAG, "  textDisabled=$textDisabled")
+
+    val groupLines = mutableListOf<Pair<Boolean, String>>()
     for (group in currentTracks.groups) {
         val typeName = when (group.type) {
             C.TRACK_TYPE_AUDIO -> "AUDIO"
@@ -3344,31 +4836,246 @@ private fun ExoPlayer.logCurrentTracks(context: String) {
             C.TRACK_TYPE_VIDEO -> "VIDEO"
             else -> "OTHER(${group.type})"
         }
-        if (group.type != C.TRACK_TYPE_TEXT && group.type != C.TRACK_TYPE_AUDIO) continue
+        if (group.mediaTrackGroup.length <= 0) continue
         val format = group.mediaTrackGroup.getFormat(0)
-        Log.d(TAG, "  group type=$typeName id=${format.id} lang=${format.language} label=${format.label} selected=${group.isSelected} supported=${group.isSupported}")
+        val message = "group type=$typeName selected=${group.isSelected} supported=${group.isSupported} " +
+            format.toTrackLogSummary(group.type)
+        Log.d(TAG, "  $message")
+        if (group.type == C.TRACK_TYPE_VIDEO || group.type == C.TRACK_TYPE_AUDIO || group.type == C.TRACK_TYPE_TEXT) {
+            groupLines += group.isSelected to message
+        }
     }
     Log.d(TAG, "--- end logCurrentTracks ---")
+
+    val dump = "textDisabled=$textDisabled\n" + groupLines.joinToString("\n") { it.second }
+    val unchanged = synchronized(lastInAppTrackDump) {
+        (lastInAppTrackDump[this] == dump).also { if (!it) lastInAppTrackDump[this] = dump }
+    }
+    if (unchanged) {
+        InAppLogger.debug("ExoPlayer/Android", "tracks context=$context unchanged")
+        return
+    }
+    InAppLogger.debug("ExoPlayer/Android", "tracks context=$context textDisabled=$textDisabled groups=${currentTracks.groups.size}")
+    for ((selected, message) in groupLines) {
+        if (selected) {
+            InAppLogger.info("ExoPlayer/Android", message)
+        } else {
+            InAppLogger.debug("ExoPlayer/Android", message)
+        }
+    }
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
+internal fun playerBoostLinearGain(level: Float): Float {
+    val clamped = level.coerceIn(0f, 2f)
+    if (clamped <= 1f) return clamped
+    return 10f.pow((clamped - 1f) * PLAYER_MAX_BOOST_DB / 20f)
+}
+
+private const val PLAYER_MAX_BOOST_DB = 12f
+private const val LIBMPV_VOLUME_MAX = 200
+
+private class PlayerOutputAudioProcessor(
+    private val stereoDownmixEnabled: Boolean,
+) : BaseAudioProcessor() {
+    @Volatile
+    var level: Float = 1f
+        set(value) {
+            field = value.coerceIn(0f, 2f)
+        }
+
+    private var downmix = false
+    private var limiterGain = 1f
+    private var releaseCoefficient = 0f
+    private val frame = FloatArray(MAX_CHANNELS)
+
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) return AudioProcessor.AudioFormat.NOT_SET
+        val channels = inputAudioFormat.channelCount
+        if (channels <= 0 || channels > MAX_CHANNELS) return AudioProcessor.AudioFormat.NOT_SET
+        downmix = stereoDownmixEnabled && (channels == 6 || channels == 8)
+        releaseCoefficient = 1f - exp(-1f / (LIMITER_RELEASE_SECONDS * inputAudioFormat.sampleRate))
+        return if (downmix) {
+            AudioProcessor.AudioFormat(inputAudioFormat.sampleRate, 2, C.ENCODING_PCM_16BIT)
+        } else {
+            inputAudioFormat
+        }
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val inputChannels = inputAudioFormat.channelCount
+        val outputChannels = outputAudioFormat.channelCount
+        val input = inputBuffer.order(ByteOrder.nativeOrder())
+        val frames = input.remaining() / (2 * inputChannels)
+        val output = replaceOutputBuffer(frames * outputChannels * 2).order(ByteOrder.nativeOrder())
+        val gain = playerBoostLinearGain(level)
+
+        if (!downmix && gain == 1f && limiterGain >= 1f) {
+            val bytes = frames * inputChannels * 2
+            val slice = input.duplicate()
+            slice.limit(slice.position() + bytes)
+            output.put(slice)
+        } else {
+            repeat(frames) {
+                if (downmix) {
+                    readFrame(input, inputChannels)
+                    downmixToStereo(inputChannels)
+                } else {
+                    readFrame(input, inputChannels)
+                }
+                val frameGain = gain
+                var peak = 0f
+                for (channel in 0 until outputChannels) {
+                    val boosted = frame[channel] * frameGain
+                    frame[channel] = boosted
+                    val magnitude = abs(boosted)
+                    if (magnitude > peak) peak = magnitude
+                }
+                if (peak * limiterGain > LIMITER_CEILING) {
+                    limiterGain = LIMITER_CEILING / peak
+                } else {
+                    limiterGain += (1f - limiterGain) * releaseCoefficient
+                    if (limiterGain > 0.9999f) limiterGain = 1f
+                }
+                for (channel in 0 until outputChannels) {
+                    val sample = (frame[channel] * limiterGain * Short.MAX_VALUE)
+                        .roundToInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    output.putShort(sample.toShort())
+                }
+            }
+        }
+
+        input.position(input.limit())
+        output.flip()
+    }
+
+    private fun readFrame(input: ByteBuffer, channels: Int) {
+        for (channel in 0 until channels) {
+            frame[channel] = input.short / SHORT_SCALE
+        }
+    }
+
+    private fun downmixToStereo(channels: Int) {
+        val frontLeft = frame[0]
+        val frontRight = frame[1]
+        val center = frame[2]
+        var surroundLeft = frame[4]
+        var surroundRight = frame[5]
+        if (channels == 8) {
+            surroundLeft += frame[6]
+            surroundRight += frame[7]
+        }
+        frame[0] = DOWNMIX_SCALE * (frontLeft + center + SURROUND_COEFFICIENT * surroundLeft)
+        frame[1] = DOWNMIX_SCALE * (frontRight + center + SURROUND_COEFFICIENT * surroundRight)
+    }
+
+    override fun onFlush() {
+        limiterGain = 1f
+    }
+
+    override fun onReset() {
+        limiterGain = 1f
+        downmix = false
+    }
+
+    private companion object {
+        const val MAX_CHANNELS = 24
+        const val SHORT_SCALE = 32768f
+        const val LIMITER_CEILING = 0.94f
+        const val LIMITER_RELEASE_SECONDS = 0.15f
+        const val SURROUND_COEFFICIENT = 0.707f
+        const val DOWNMIX_SCALE = 0.8f
+    }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private class PcmOnlyAudioSink(sink: AudioSink) : ForwardingAudioSink(sink) {
+    override fun supportsFormat(format: Format): Boolean =
+        getFormatSupport(format) != AudioSink.SINK_FORMAT_UNSUPPORTED
+
+    override fun getFormatSupport(format: Format): Int {
+        if (format.sampleMimeType != MimeTypes.AUDIO_RAW) return AudioSink.SINK_FORMAT_UNSUPPORTED
+        return super.getFormatSupport(format)
+    }
+}
+
+internal fun resolveMpvSubPos(
+    style: SubtitleStyleState,
+    assOverride: String?,
+    controlsOpen: Boolean,
+): Int {
+    val basePos = if (assOverride == "scale") {
+        100
+    } else {
+        (100 - style.bottomOffset / 10).coerceIn(0, 100)
+    }
+    val lift = if (controlsOpen) 18 else 0
+    return (basePos - lift).coerceIn(15, 100)
+}
+
+internal fun resolveMpvAssForceMargins(
+    resizeMode: PlayerResizeMode,
+    videoZoomScale: Float,
+): Boolean = resizeMode == PlayerResizeMode.Zoom || videoZoomScale > 1.001f
+
+internal data class NormalizedVideoBounds(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+) {
+    fun width(): Float = right - left
+    fun height(): Float = bottom - top
+    fun toRectF(): RectF = RectF(left, top, right, bottom)
+}
+
+internal fun computeFitVideoBoundsFraction(
+    viewWidth: Float,
+    viewHeight: Float,
+    aspectRatio: Float,
+    resizeMode: PlayerResizeMode = PlayerResizeMode.Fit,
+): NormalizedVideoBounds? {
+    if (viewWidth <= 0f || viewHeight <= 0f) return null
+    if (resizeMode == PlayerResizeMode.Fill || resizeMode == PlayerResizeMode.Zoom) {
+        if (resizeMode == PlayerResizeMode.Zoom && aspectRatio > 0f) {
+            val parentRatio = viewWidth / viewHeight
+            if (parentRatio > aspectRatio) {
+                val aspectScale = (aspectRatio / parentRatio).coerceIn(0.5f, 1f)
+                val left = (1f - aspectScale) / 2f
+                return NormalizedVideoBounds(left, 0f, left + aspectScale, 1f)
+            }
+        }
+        return NormalizedVideoBounds(0f, 0f, 1f, 1f)
+    }
+    if (aspectRatio <= 0f) return null
+    val parentRatio = viewWidth / viewHeight
+    return if (parentRatio > aspectRatio) {
+        val fitW = viewHeight * aspectRatio
+        val leftPx = (viewWidth - fitW) / 2f
+        NormalizedVideoBounds(leftPx / viewWidth, 0f, (leftPx + fitW) / viewWidth, 1f)
+    } else {
+        val fitH = viewWidth / aspectRatio
+        val topPx = (viewHeight - fitH) / 2f
+        NormalizedVideoBounds(0f, topPx / viewHeight, 1f, (topPx + fitH) / viewHeight)
+    }
+}
+
 private fun PlayerView.videoBoundsFraction(aspectRatio: Float): RectF? {
     val subtitleView = this.subtitleView ?: return null
-    val viewWidth = subtitleView.width.toFloat()
-    val viewHeight = subtitleView.height.toFloat()
+    val viewWidth = (subtitleView.width - subtitleView.paddingLeft - subtitleView.paddingRight).toFloat()
+    val viewHeight = (subtitleView.height - subtitleView.paddingTop - subtitleView.paddingBottom).toFloat()
     if (viewWidth <= 0f || viewHeight <= 0f) return null
 
+    if (resizeMode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM) {
+        return computeFitVideoBoundsFraction(viewWidth, viewHeight, aspectRatio, PlayerResizeMode.Zoom)?.toRectF()
+    }
+    if (resizeMode == AspectRatioFrameLayout.RESIZE_MODE_FILL) {
+        return RectF(0f, 0f, 1f, 1f)
+    }
+
     if (aspectRatio > 0f) {
-        val parentRatio = viewWidth / viewHeight
-        return if (parentRatio > aspectRatio) {
-            val fitW = viewHeight * aspectRatio
-            val leftPx = (viewWidth - fitW) / 2f
-            RectF(leftPx / viewWidth, 0f, (leftPx + fitW) / viewWidth, 1f)
-        } else {
-            val fitH = viewWidth / aspectRatio
-            val topPx = (viewHeight - fitH) / 2f
-            RectF(0f, topPx / viewHeight, 1f, (topPx + fitH) / viewHeight)
-        }
+        return computeFitVideoBoundsFraction(viewWidth, viewHeight, aspectRatio, PlayerResizeMode.Fit)?.toRectF()
     }
 
     val contentFrame = getTag(androidx.media3.ui.R.id.exo_content_frame) as? AspectRatioFrameLayout
@@ -3378,14 +5085,16 @@ private fun PlayerView.videoBoundsFraction(aspectRatio: Float): RectF? {
     val frameWidth = contentFrame.width.toFloat()
     val frameHeight = contentFrame.height.toFloat()
     if (frameWidth <= 0f || frameHeight <= 0f) return null
-    if (frameWidth > viewWidth || frameHeight > viewHeight) return null
-    val left = contentFrame.x / viewWidth
-    val top = contentFrame.y / viewHeight
+    if (frameWidth > viewWidth || frameHeight > viewHeight) {
+        return RectF(0f, 0f, 1f, 1f)
+    }
+    val left = ((contentFrame.x - subtitleView.paddingLeft) / viewWidth).coerceIn(0f, 1f)
+    val top = ((contentFrame.y - subtitleView.paddingTop) / viewHeight).coerceIn(0f, 1f)
     return RectF(
         left,
         top,
-        left + frameWidth / viewWidth,
-        top + frameHeight / viewHeight,
+        (left + frameWidth / viewWidth).coerceIn(left, 1f),
+        (top + frameHeight / viewHeight).coerceIn(top, 1f),
     )
 }
 
@@ -3411,25 +5120,60 @@ private class SubtitleOffsetRenderersFactory(
     private val onFfmpegAudioRenderer: (FfmpegAudioRenderer?) -> Unit,
     private val shouldNormalizeCuePositionProvider: () -> Boolean,
     private val shouldStripSdhProvider: () -> Boolean,
+    private val volumeBoostAudioProcessor: PlayerOutputAudioProcessor,
+    private val audioPassthroughEnabled: Boolean,
     private val presentCues: (List<Cue>) -> List<Cue>,
     private val videoBoundsFractionProvider: () -> RectF?,
+    private val onTextOutputCreated: (CueNormalizingTextOutput) -> Unit = {},
 ) : DefaultRenderersFactory(context) {
     override fun buildAudioSink(
         context: Context,
         enableFloatOutput: Boolean,
         enableAudioTrackPlaybackParams: Boolean,
     ): AudioSink {
-        val baseAudioSink = DefaultAudioSink.Builder(context)
-            .setEnableFloatOutput(enableFloatOutput)
+        val sink = DefaultAudioSink.Builder(context)
+            .setEnableFloatOutput(false)
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
             .setAudioProcessors(
                 arrayOf(
                     GainAudioProcessor(audioAmplificationDbProvider),
                     NightModeAudioProcessor(nightModeProvider),
+                    volumeBoostAudioProcessor,
                 ),
             )
             .build()
-        return AudioSyncTaps.wrapAudioSink(baseAudioSink)
+        return AudioSyncTaps.wrapAudioSink(if (audioPassthroughEnabled) sink else PcmOnlyAudioSink(sink))
+    }
+
+    override fun buildVideoRenderers(
+        context: Context,
+        extensionRendererMode: Int,
+        mediaCodecSelector: MediaCodecSelector,
+        enableDecoderFallback: Boolean,
+        eventHandler: Handler,
+        eventListener: VideoRendererEventListener,
+        allowedVideoJoiningTimeMs: Long,
+        out: ArrayList<Renderer>,
+    ) {
+        super.buildVideoRenderers(
+            context,
+            extensionRendererMode,
+            mediaCodecSelector,
+            enableDecoderFallback,
+            eventHandler,
+            eventListener,
+            allowedVideoJoiningTimeMs,
+            out,
+        )
+        if (extensionRendererMode == EXTENSION_RENDERER_MODE_OFF) return
+        out.add(
+            SoftwareVideoRenderer(
+                allowedVideoJoiningTimeMs,
+                eventHandler,
+                eventListener,
+                MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY,
+            ),
+        )
     }
 
     override fun buildAudioRenderers(
@@ -3480,7 +5224,7 @@ private class SubtitleOffsetRenderersFactory(
             shouldStripSdhProvider = shouldStripSdhProvider,
             presentCues = presentCues,
             videoBoundsFractionProvider = videoBoundsFractionProvider,
-        )
+        ).also(onTextOutputCreated)
         val startIndex = out.size
         super.buildTextRenderers(context, normalizingOutput, outputLooper, extensionRendererMode, out)
         for (index in startIndex until out.size) {
@@ -3529,13 +5273,24 @@ private class CueNormalizingTextOutput(
     private val presentCues: (List<Cue>) -> List<Cue>,
     private val videoBoundsFractionProvider: () -> RectF?,
 ) : TextOutput {
+    private var lastRawCueGroup: CueGroup? = null
+
+    fun reapplyCurrentCues() {
+        val current = lastRawCueGroup ?: return
+        if (current.cues.none { it.bitmap != null }) return
+        val processed = current.cues.mapNotNull(::processCue)
+        delegate.onCues(CueGroup(presentCues(processed), current.presentationTimeUs))
+    }
+
     override fun onCues(cueGroup: CueGroup) {
+        lastRawCueGroup = cueGroup
         val processed = cueGroup.cues.mapNotNull(::processCue)
         delegate.onCues(CueGroup(presentCues(processed), cueGroup.presentationTimeUs))
     }
 
     @Deprecated("Uses the deprecated Media3 callback for text outputs.")
     override fun onCues(cues: List<Cue>) {
+        lastRawCueGroup = CueGroup(cues, 0L)
         delegate.onCues(presentCues(cues.mapNotNull(::processCue)))
     }
 
@@ -3554,11 +5309,7 @@ private class CueNormalizingTextOutput(
         if (processed.bitmap != null) {
             val bounds = videoBoundsFractionProvider()
             if (bounds != null && bounds.width() > 0f && bounds.height() > 0f) {
-                val isIdentity = bounds.left == 0f && bounds.top == 0f
-                    && bounds.width() == 1f && bounds.height() == 1f
-                if (!isIdentity) {
-                    processed = remapBitmapCueToVideoBounds(processed, bounds)
-                }
+                processed = remapBitmapCueToVideoBounds(processed, bounds)
             }
         }
         return processed
@@ -3567,16 +5318,16 @@ private class CueNormalizingTextOutput(
     private fun remapBitmapCueToVideoBounds(cue: Cue, bounds: RectF): Cue {
         val builder = cue.buildUpon()
         if (cue.position != Cue.DIMEN_UNSET) {
-            builder.setPosition(bounds.left + cue.position * bounds.width())
+            builder.setPosition((bounds.left + cue.position * bounds.width()).coerceIn(0.02f, 0.98f))
         }
         if (cue.size != Cue.DIMEN_UNSET) {
-            builder.setSize(cue.size * bounds.width())
+            builder.setSize((cue.size * bounds.width()).coerceIn(0.001f, 0.96f))
         }
         if (cue.lineType == Cue.LINE_TYPE_FRACTION && cue.line != Cue.DIMEN_UNSET) {
-            builder.setLine(bounds.top + cue.line * bounds.height(), Cue.LINE_TYPE_FRACTION)
+            builder.setLine((bounds.top + cue.line * bounds.height()).coerceIn(0.02f, 0.96f), Cue.LINE_TYPE_FRACTION)
         }
         if (cue.bitmapHeight != Cue.DIMEN_UNSET) {
-            builder.setBitmapHeight(cue.bitmapHeight * bounds.height())
+            builder.setBitmapHeight((cue.bitmapHeight * bounds.height()).coerceIn(0.001f, 0.92f))
         }
         return builder.build()
     }

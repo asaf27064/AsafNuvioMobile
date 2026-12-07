@@ -1,11 +1,12 @@
-# AsafNuvio (phone and iPhone): every morning, a pull request with what is new in the official Nuvio phone app
-# (NuvioMedia/NuvioMobile, cmp-rewrite) into `asafnuvio`, the line the app is built from (Asaf, 2026-12-06: "מה עם
-# עדכוני נוביו הרגיל?"). Merging it is a decision; a conflict is resolved in that pull request.
+# AsafNuvio (phone and iPhone): every morning, a pull request with what is new upstream into `asafnuvio`, the line the
+# app is built from. Two sources (Asaf, 2026-12-06 / 2026-12-07):
+#   - NuvioMobile-Enhanced (luqmanfadlli, branch enhanced): the app's base since 2026-12-07, as Arc is for the TV app;
+#   - the official Nuvio (NuvioMedia/NuvioMobile, cmp-rewrite), which Enhanced follows closely.
+# Merging is a decision; a conflict is resolved in that pull request.
 #
-# The pull request comes straight from the official repository (it is in this fork's network), so nothing is pushed
-# here (GitHub's own token may not push a branch that changes workflow files). Once open, it follows the official
-# branch by itself.
-name: Upstream sync (official Nuvio)
+# Each pull request comes straight from the other repository (both are in this fork's network), so nothing is pushed
+# here (GitHub's own token may not push a branch that changes workflow files). Once open, it follows that branch.
+name: Upstream sync (Enhanced and official Nuvio)
 
 on:
   schedule:
@@ -19,6 +20,18 @@ permissions:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Nuvio Enhanced
+            owner: luqmanfadlli
+            url: https://github.com/luqmanfadlli/NuvioMobile-Enhanced.git
+            branch: enhanced
+          - name: Official Nuvio
+            owner: NuvioMedia
+            url: https://github.com/NuvioMedia/NuvioMobile.git
+            branch: cmp-rewrite
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,14 +41,18 @@ jobs:
       - name: Open the pull request when there is something new
         env:
           GH_TOKEN: ${{ github.token }}
+          NAME: ${{ matrix.name }}
+          OWNER: ${{ matrix.owner }}
+          URL: ${{ matrix.url }}
+          BRANCH: ${{ matrix.branch }}
         run: |
           set -euo pipefail
-          git remote add upstream https://github.com/NuvioMedia/NuvioMobile.git
-          git fetch --no-tags upstream cmp-rewrite
-          new=$(git rev-list --count HEAD..upstream/cmp-rewrite)
-          if [ "$new" = "0" ]; then echo "Official Nuvio: up to date."; exit 0; fi
-          open=$(gh pr list --repo "${GITHUB_REPOSITORY}" --base asafnuvio --state open --json number,headRepositoryOwner --jq '[.[] | select(.headRepositoryOwner.login == "NuvioMedia")] | length')
-          if [ "$open" != "0" ]; then echo "Official Nuvio: a pull request is open and follows the branch ($new new commits)."; exit 0; fi
-          log=$(git log --no-merges --pretty='- %s (%h)' HEAD..upstream/cmp-rewrite | head -60)
-          body=$(printf 'What is new in the official Nuvio phone app: %s commits when this was opened (the pull request follows the branch from here on).\n\n%s\n\nMerge to take them. If GitHub shows a conflict, it is resolved in this pull request.' "$new" "$log")
-          gh pr create --repo "${GITHUB_REPOSITORY}" --base asafnuvio --head NuvioMedia:cmp-rewrite --title "Official Nuvio: new changes" --body "$body" --no-maintainer-edit
+          git remote add upstream "$URL"
+          git fetch --no-tags upstream "$BRANCH"
+          new=$(git rev-list --count HEAD..upstream/"$BRANCH")
+          if [ "$new" = "0" ]; then echo "$NAME: up to date."; exit 0; fi
+          open=$(gh pr list --repo "${GITHUB_REPOSITORY}" --base asafnuvio --state open --json number,headRepositoryOwner --jq "[.[] | select(.headRepositoryOwner.login == \"$OWNER\")] | length")
+          if [ "$open" != "0" ]; then echo "$NAME: a pull request is open and follows the branch ($new new commits)."; exit 0; fi
+          log=$(git log --no-merges --pretty='- %s (%h)' HEAD..upstream/"$BRANCH" | head -60)
+          body=$(printf 'What is new in %s: %s commits when this was opened (the pull request follows the branch from here on).\n\n%s\n\nMerge to take them. If GitHub shows a conflict, it is resolved in this pull request.' "$NAME" "$new" "$log")
+          gh pr create --repo "${GITHUB_REPOSITORY}" --base asafnuvio --head "$OWNER:$BRANCH" --title "$NAME: new changes" --body "$body" --no-maintainer-edit

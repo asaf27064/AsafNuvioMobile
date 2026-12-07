@@ -14,10 +14,12 @@ actual object StreamBadgeSettingsStorage {
     private const val streamBadgeRulesKey = "stream_badge_rules"
     private const val showFileSizeBadgesKey = "show_file_size_badges"
     private const val showAddonLogoKey = "show_addon_logo"
+    private const val showStreamSearchKey = "show_stream_search"
     private const val showInPlayerKey = "show_badges_in_player"
     private const val playerBadgeSourceKey = "player_badge_source"
     private const val streamBackgroundModeKey = "stream_background_mode"
     private const val streamBadgePlacementKey = "stream_badge_placement"
+    private const val pinnedStreamSourcesKey = "pinned_stream_sources"
     private const val legacyDebridStreamBadgeRulesKey = "debrid_stream_badge_rules"
     private val syncKeys = listOf(streamBadgeRulesKey, showFileSizeBadgesKey, showInPlayerKey, playerBadgeSourceKey, streamBadgePlacementKey, streamBackgroundModeKey)
 
@@ -37,6 +39,12 @@ actual object StreamBadgeSettingsStorage {
 
     actual fun saveShowAddonLogo(enabled: Boolean) {
         saveBoolean(showAddonLogoKey, enabled)
+    }
+
+    actual fun loadShowStreamSearch(): Boolean? = loadBoolean(showStreamSearchKey)
+
+    actual fun saveShowStreamSearch(enabled: Boolean) {
+        saveBoolean(showStreamSearchKey, enabled)
     }
 
     actual fun loadShowInPlayer(): Boolean? = loadBoolean(showInPlayerKey)
@@ -61,6 +69,12 @@ actual object StreamBadgeSettingsStorage {
 
     actual fun saveStreamBadgePlacement(placement: String) {
         saveString(streamBadgePlacementKey, placement)
+    }
+
+    actual fun loadPinnedStreamSources(): String? = loadString(pinnedStreamSourcesKey)
+
+    actual fun savePinnedStreamSources(sources: String) {
+        saveString(pinnedStreamSourcesKey, sources)
     }
 
     actual fun loadLegacyDebridStreamBadgeRules(): String? =

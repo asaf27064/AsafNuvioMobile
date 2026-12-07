@@ -44,7 +44,7 @@ object MdbListTracker : TrackingAuthProvider {
     val progressProvider = MdbListTrackingProgressProvider(sync, scrobble, episodeMappings, store, activeProfile, ::ensureLoaded)
     val watchedProvider = MdbListWatchedSyncAdapter(sync, history, episodeMappings, store, activeProfile)
     val libraryProvider = MdbListTrackingLibraryProvider(library, sync, ::ensureLoaded)
-    val ratingProvider = MdbListUserRatings(api, sync)
+    internal val ratingProvider = MdbListRatingsProvider(api, store)
 
     init {
         coroutineScope.launch {

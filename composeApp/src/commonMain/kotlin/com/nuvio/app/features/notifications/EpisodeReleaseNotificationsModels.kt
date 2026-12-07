@@ -17,14 +17,28 @@ data class EpisodeReleaseNotificationsUiState(
     val isEnabled: Boolean = false,
     val isLoading: Boolean = false,
     val permissionGranted: Boolean = false,
+    val scheduledCount: Int = 0,
+    val testTargetTitle: String? = null,
+    val isSendingTest: Boolean = false,
+    val statusMessage: String? = null,
     val errorMessage: String? = null,
 )
 
 @Serializable
 internal data class StoredEpisodeReleaseNotificationsPayload(
     val enabled: Boolean = false,
+    val followedShows: List<TrackedFollowedShow> = emptyList(),
+    val cachedRequests: Map<String, List<EpisodeReleaseNotificationRequest>> = emptyMap(),
 )
 
+@Serializable
+internal data class TrackedFollowedShow(
+    val contentId: String,
+    val contentType: String,
+    val followedOnIsoDate: String,
+)
+
+@Serializable
 internal data class EpisodeReleaseNotificationRequest(
     val requestId: String,
     val notificationTitle: String,
@@ -36,6 +50,7 @@ internal data class EpisodeReleaseNotificationRequest(
 
 internal const val EpisodeReleaseNotificationHour = 9
 internal const val EpisodeReleaseNotificationMinute = 0
+internal const val MinReasonableSavedAtEpochMs = 946684800000L
 
 internal fun buildTrackedShowKey(
     type: String,

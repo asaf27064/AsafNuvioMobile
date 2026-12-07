@@ -68,6 +68,7 @@ import nuvio.composeapp.generated.resources.player_still_watching_countdown
 import nuvio.composeapp.generated.resources.player_still_watching_exit
 import nuvio.composeapp.generated.resources.player_still_watching_title
 import org.jetbrains.compose.resources.stringResource
+import com.nuvio.app.core.ui.glass.ambientLiquidGlass
 
 @Composable
 fun NextEpisodeCard(
@@ -117,7 +118,14 @@ fun NextEpisodeCard(
                 .widthIn(max = if (stillWatchingCountdownSec != null) 360.dp else 292.dp)
                 .graphicsLayer { translationX = animatedOffsetX }
                 .clip(shape)
-                .background(Color(0xFF191919).copy(alpha = 0.89f))
+                .ambientLiquidGlass(
+                    shape = shape,
+                    tint = Color(0xFF191919).copy(alpha = 0.64f),
+                    fallback = Color(0xFF191919).copy(alpha = 0.89f),
+                    blurRadius = 20.dp,
+                    refractionHeight = 10.dp,
+                    refractionAmount = 14.dp,
+                )
                 .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
                 .pointerInput(nextEpisode.videoId, visible, dismissThreshold) {
                     if (!visible) return@pointerInput

@@ -1,5 +1,12 @@
 package com.nuvio.app.core.storage
 
+import com.nuvio.app.core.auth.AuthRepository
+import com.nuvio.app.core.auth.AuthState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.withContext
+
 import com.nuvio.app.core.build.AppFeaturePolicy
 import com.nuvio.app.core.sync.SyncManager
 import com.nuvio.app.core.sync.ProfileSettingsSync
@@ -10,6 +17,9 @@ import com.nuvio.app.features.collection.CollectionMobileSettingsRepository
 import com.nuvio.app.features.collection.CollectionRepository
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
+import com.nuvio.app.features.downloads.DownloadsRepository
+import com.nuvio.app.features.downloads.BatchDownloadCoordinator
+import com.nuvio.app.features.downloads.SmartDownloadsManager
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
 import com.nuvio.app.features.home.HomeRepository
 import com.nuvio.app.features.calendar.CalendarRepository
@@ -19,9 +29,12 @@ import com.nuvio.app.features.library.LibraryDisplaySettingsRepository
 import com.nuvio.app.features.notifications.EpisodeReleaseNotificationsRepository
 import com.nuvio.app.features.player.PlayerLaunchStore
 import com.nuvio.app.features.player.PlayerSettingsRepository
+import com.nuvio.app.features.player.PlayerSettingsStorage
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.plugins.PluginRepository
 import com.nuvio.app.features.player.SubtitleRepository
+import com.nuvio.app.features.profiles.ProfileBiometricAuth
+import com.nuvio.app.features.profiles.ProfilePinCacheStorage
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.profiles.MAX_PROFILES
 import com.nuvio.app.features.search.SearchRepository
@@ -43,7 +56,35 @@ import com.nuvio.app.features.watchprogress.WatchProgressSourceCoordinator
 import com.nuvio.app.features.watched.WatchedRepository
 
 internal object LocalAccountDataCleaner {
-    fun wipe() {
+    suspend fun wipe(accountUserId: String? = null) {
+        val cleanupUserId = accountUserId
+            ?.takeIf { it.isNotBlank() }
+            ?: (AuthRepository.state.value as? AuthState.Authenticated)?.userId
+        var profileAuthenticationCleanupFailed = false
+        (1..MAX_PROFILES).forEach { profileIndex ->
+            val removed = try {
+                ProfilePinCacheStorage.removePayload(profileIndex)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                false
+            }
+            if (!removed) profileAuthenticationCleanupFailed = true
+        }
+
+        if (!cleanupUserId.isNullOrBlank()) {
+            val biometricRemoved = try {
+                withContext(Dispatchers.IO) {
+                    ProfileBiometricAuth.disable(1, cleanupUserId)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                false
+            }
+            if (!biometricRemoved) profileAuthenticationCleanupFailed = true
+        }
+
         ensureTrackingProvidersRegistered()
         TrackingProviderRegistry.removeStoredProfiles(1..MAX_PROFILES)
         SyncManager.cancelAccountSync()
@@ -52,6 +93,9 @@ internal object LocalAccountDataCleaner {
         ContinueWatchingEnrichmentCache.clearLocalState()
         WatchProgressRepository.clearLocalState()
         WatchedRepository.clearLocalState()
+        DownloadsRepository.clearLocalState()
+        SmartDownloadsManager.clearLocalState()
+        BatchDownloadCoordinator.clearLocalState()
         LibraryRepository.runAccountStorageWipe {
             wipePlatformStorage()
         }
@@ -91,9 +135,15 @@ internal object LocalAccountDataCleaner {
         PlayerLaunchStore.clear()
         StreamLaunchStore.clear()
         StreamContextStore.clear()
+
+        if (profileAuthenticationCleanupFailed) {
+            throw IllegalStateException("Local profile authentication cleanup could not be confirmed")
+        }
     }
 
     internal fun wipePlatformStorage(wipeStorage: () -> Unit = PlatformLocalAccountDataCleaner::wipe) {
+        PlayerSettingsRepository.ensureLoaded()
+        PlayerSettingsStorage.migrateLegacySubtitlePreferencesToDeviceStore()
         try {
             wipeStorage()
         } finally {

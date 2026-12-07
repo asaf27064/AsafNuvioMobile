@@ -13,7 +13,9 @@ import platform.Foundation.NSUserDefaults
 actual object TmdbSettingsStorage {
     private const val enabledKey = "tmdb_enabled"
     private const val apiKeyKey = "tmdb_api_key"
+    private const val imdbIdCacheKey = "tmdb_imdb_id_cache"
     private const val languageKey = "tmdb_language"
+    private const val titleLanguageKey = "tmdb_title_language"
     private const val useTrailersKey = "tmdb_use_trailers"
     private const val useArtworkKey = "tmdb_use_artwork"
     private const val useBasicInfoKey = "tmdb_use_basic_info"
@@ -22,6 +24,7 @@ actual object TmdbSettingsStorage {
     private const val useProductionsKey = "tmdb_use_productions"
     private const val useNetworksKey = "tmdb_use_networks"
     private const val useEpisodesKey = "tmdb_use_episodes"
+    private const val useEpisodeRatingsKey = "tmdb_use_episode_ratings"
     private const val useSeasonPostersKey = "tmdb_use_season_posters"
     private const val useMoreLikeThisKey = "tmdb_use_more_like_this"
     private const val useCollectionsKey = "tmdb_use_collections"
@@ -36,6 +39,7 @@ actual object TmdbSettingsStorage {
         useProductionsKey,
         useNetworksKey,
         useEpisodesKey,
+        useEpisodeRatingsKey,
         useSeasonPostersKey,
         useMoreLikeThisKey,
         useCollectionsKey,
@@ -45,6 +49,13 @@ actual object TmdbSettingsStorage {
 
     actual fun saveEnabled(enabled: Boolean) {
         saveBoolean(enabledKey, enabled)
+    }
+
+    actual fun loadImdbIdCache(): String? =
+        NSUserDefaults.standardUserDefaults.stringForKey(imdbIdCacheKey)
+
+    actual fun saveImdbIdCache(value: String) {
+        NSUserDefaults.standardUserDefaults.setObject(value, forKey = imdbIdCacheKey)
     }
 
     actual fun loadApiKey(): String? =
@@ -109,6 +120,12 @@ actual object TmdbSettingsStorage {
         saveBoolean(useEpisodesKey, enabled)
     }
 
+    actual fun loadUseEpisodeRatings(): Boolean? = loadBoolean(useEpisodeRatingsKey)
+
+    actual fun saveUseEpisodeRatings(enabled: Boolean) {
+        saveBoolean(useEpisodeRatingsKey, enabled)
+    }
+
     actual fun loadUseSeasonPosters(): Boolean? = loadBoolean(useSeasonPostersKey)
 
     actual fun saveUseSeasonPosters(enabled: Boolean) {
@@ -141,6 +158,13 @@ actual object TmdbSettingsStorage {
         NSUserDefaults.standardUserDefaults.setBool(enabled, forKey = ProfileScopedKey.of(key))
     }
 
+    actual fun loadTitleLanguage(): String? =
+        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(titleLanguageKey))
+
+    actual fun saveTitleLanguage(value: String) {
+        NSUserDefaults.standardUserDefaults.setObject(value, forKey = ProfileScopedKey.of(titleLanguageKey))
+    }
+
     actual fun exportToSyncPayload(): JsonObject = buildJsonObject {
         loadEnabled()?.let { put(enabledKey, encodeSyncBoolean(it)) }
         loadLanguage()?.let { put(languageKey, encodeSyncString(it)) }
@@ -152,6 +176,7 @@ actual object TmdbSettingsStorage {
         loadUseProductions()?.let { put(useProductionsKey, encodeSyncBoolean(it)) }
         loadUseNetworks()?.let { put(useNetworksKey, encodeSyncBoolean(it)) }
         loadUseEpisodes()?.let { put(useEpisodesKey, encodeSyncBoolean(it)) }
+        loadUseEpisodeRatings()?.let { put(useEpisodeRatingsKey, encodeSyncBoolean(it)) }
         loadUseSeasonPosters()?.let { put(useSeasonPostersKey, encodeSyncBoolean(it)) }
         loadUseMoreLikeThis()?.let { put(useMoreLikeThisKey, encodeSyncBoolean(it)) }
         loadUseCollections()?.let { put(useCollectionsKey, encodeSyncBoolean(it)) }
@@ -172,6 +197,7 @@ actual object TmdbSettingsStorage {
         payload.decodeSyncBoolean(useProductionsKey)?.let(::saveUseProductions)
         payload.decodeSyncBoolean(useNetworksKey)?.let(::saveUseNetworks)
         payload.decodeSyncBoolean(useEpisodesKey)?.let(::saveUseEpisodes)
+        payload.decodeSyncBoolean(useEpisodeRatingsKey)?.let(::saveUseEpisodeRatings)
         payload.decodeSyncBoolean(useSeasonPostersKey)?.let(::saveUseSeasonPosters)
         payload.decodeSyncBoolean(useMoreLikeThisKey)?.let(::saveUseMoreLikeThis)
         payload.decodeSyncBoolean(useCollectionsKey)?.let(::saveUseCollections)

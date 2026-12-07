@@ -1,8 +1,12 @@
 package com.nuvio.app.features.player
 
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineScope
 import com.nuvio.app.features.addons.AddonEventDispatcher
 import com.nuvio.app.features.addons.AddonPlayerAction
 import com.nuvio.app.features.addons.AddonPlayerEventTarget
+import com.nuvio.app.features.downloads.SmartDownloadsManager
 import com.nuvio.app.features.servers.ServerItemRef
 import com.nuvio.app.features.servers.ServerStreams
 import com.nuvio.app.features.tmdb.TmdbService
@@ -16,7 +20,6 @@ import com.nuvio.app.features.watchprogress.WatchProgressPlaybackSession
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
 import com.nuvio.app.features.watchprogress.buildPlaybackVideoId
 import com.nuvio.app.features.watching.domain.isShortPlaceholderDuration
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
@@ -59,6 +62,10 @@ internal val PlayerScreenRuntime.activePlaybackIdentity: String
     get() = activeTorrentInfoHash
         ?.let { hash -> "torrent:$hash:${activeTorrentFileIdx ?: -1}" }
         ?: activeSourceUrl
+
+internal val PlayerScreenRuntime.shouldTrackWatchProgress: Boolean
+    get() = !isLiveTvPlayback && !parentMetaType.equals("live", ignoreCase = true) &&
+        !playerSettingsUiState.privateViewingEnabled && !playbackSnapshot.discExtraPlaying
 
 internal val PlayerScreenRuntime.activePlaybackKey: PlaybackKey
     get() = PlaybackKey(
@@ -167,6 +174,8 @@ internal fun PlayerScreenRuntime.resetIdentityStateIfNeeded() {
         isUserExplicitAudioSelection = false
         isUserExplicitSubtitleSelection = false
         hasScannedTextTracksOnce = false
+        clearAutoSubtitleState()
+        wasAutoSubtitleVolumeMuted = false
     }
 
     val videoIdentity = "$identity:$activeVideoId:$activeSeasonNumber:$activeEpisodeNumber"
@@ -239,6 +248,7 @@ internal fun PlayerScreenRuntime.currentTrackingMedia(): TrackingMediaReference 
     snapshotTrackingScrobbleItemInputs().buildMedia()
 
 internal fun PlayerScreenRuntime.emitTrackingScrobbleStart() {
+    if (!shouldTrackWatchProgress) return
     if (isShortPlaceholderDuration(playbackSnapshot.durationMs)) return
     if (hasRequestedScrobbleStartForCurrentItem) return
     hasRequestedScrobbleStartForCurrentItem = true
@@ -285,6 +295,7 @@ private fun PlayerScreenRuntime.emitTrackingScrobbleTerminal(
     action: TrackingScrobbleAction,
     progressPercent: Float?,
 ) {
+    if (!shouldTrackWatchProgress) return
     if (isShortPlaceholderDuration(playbackSnapshot.durationMs)) return
     val provided = progressPercent
     if (!hasRequestedScrobbleStartForCurrentItem && (provided ?: 0f) < 80f) return
@@ -292,7 +303,7 @@ private fun PlayerScreenRuntime.emitTrackingScrobbleTerminal(
     val percent = provided ?: currentPlaybackProgressPercent()
     val mediaSnapshot = currentTrackingMedia
     val inputsSnapshot = snapshotTrackingScrobbleItemInputs()
-    scope.launch(NonCancellable) {
+    CoroutineScope(scope.coroutineContext.minusKey(Job) + SupervisorJob()).launch {
         val media = mediaSnapshot ?: inputsSnapshot.buildMedia()
         if (!media.hasResolvableIdentity) return@launch
         TrackingScrobbleCoordinator.scrobble(
@@ -408,9 +419,38 @@ internal fun PlayerScreenRuntime.resendAddonPlayerStateAfterSeek() {
     emitAddonPlayerEvent(action)
 }
 
+internal fun PlayerScreenRuntime.exitPlayer() {
+    flushWatchProgress()
+    playerController?.releaseForExit()
+    SmartDownloadsManager.flushPendingWatchedDeletions()
+    args.onBack()
+}
+
+internal fun PlayerScreenRuntime.notifySmartDownloadsProgress() {
+    SmartDownloadsManager.onPlaybackProgress(
+        sourceUrl = activeSourceUrl,
+        videoId = playbackSession.videoId,
+        parentMetaId = playbackSession.parentMetaId,
+        contentType = playbackSession.contentType,
+        season = activeSeasonNumber,
+        episode = activeEpisodeNumber,
+        positionMs = playbackSnapshot.positionMs,
+        durationMs = playbackSnapshot.durationMs,
+        isEnded = playbackSnapshot.isEnded,
+        fallbackNextEpisode = nextEpisodeInfo,
+        title = playbackSession.title,
+        poster = playbackSession.poster,
+        background = playbackSession.background,
+        logo = playbackSession.logo,
+        currentBingeGroup = currentStreamBingeGroup,
+    )
+}
+
 internal fun PlayerScreenRuntime.flushWatchProgress(
     scrobbleAction: TrackingScrobbleAction = TrackingScrobbleAction.STOP,
 ) {
+    if (!shouldTrackWatchProgress) return
+    notifySmartDownloadsProgress()
     when (scrobbleAction) {
         TrackingScrobbleAction.PAUSE -> emitTrackingScrobblePause()
         TrackingScrobbleAction.STOP -> emitStopScrobbleForCurrentProgress()
@@ -428,6 +468,7 @@ internal fun PlayerScreenRuntime.flushWatchProgress(
 }
 
 internal fun PlayerScreenRuntime.scheduleProgressSyncAfterSeek() {
+    if (!shouldTrackWatchProgress) return
     val shouldRestartScrobbleAfterSeek = shouldPlay || playbackSnapshot.isPlaying
     seekProgressSyncJob?.cancel()
     seekProgressSyncJob = scope.launch {
@@ -437,6 +478,7 @@ internal fun PlayerScreenRuntime.scheduleProgressSyncAfterSeek() {
             session = playbackSession,
             snapshot = playbackSnapshot,
         )
+        notifySmartDownloadsProgress()
         resendAddonPlayerStateAfterSeek()
 
         val progressPercent = currentPlaybackProgressPercent()
@@ -482,6 +524,8 @@ internal fun PlayerScreenRuntime.scheduleProgressSyncAfterSeek() {
 }
 
 internal fun PlayerScreenRuntime.persistPlaybackProgressTick() {
+    if (!shouldTrackWatchProgress) return
+    notifySmartDownloadsProgress()
     val now = WatchProgressClock.nowEpochMs()
     if (now - lastProgressPersistEpochMs < PlaybackProgressPersistIntervalMs) return
     lastProgressPersistEpochMs = now
@@ -505,7 +549,7 @@ internal fun PlayerScreenRuntime.switchPlaybackEngine() {
     if (target == AndroidPlaybackEngine.Libmpv && clearKeyHlsNeedsExoPlayer) return
     flushWatchProgress()
     if (initialSeekApplied) {
-        activeInitialPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
+        activeInitialPositionMs = playbackSnapshot.itemPositionMs.coerceAtLeast(0L)
         activeInitialProgressFraction = null
     }
     // Capture the current track selection so it can be restored on the new engine.
@@ -553,7 +597,7 @@ internal fun PlayerScreenRuntime.maybeFailoverPlaybackEngine(
     engineFailoverSourceIdentity = sourceIdentity
     flushWatchProgress()
     if (initialSeekApplied) {
-        activeInitialPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
+        activeInitialPositionMs = playbackSnapshot.itemPositionMs.coerceAtLeast(0L)
         activeInitialProgressFraction = null
     }
     // Capture the current track selection so it can be restored on the new engine.

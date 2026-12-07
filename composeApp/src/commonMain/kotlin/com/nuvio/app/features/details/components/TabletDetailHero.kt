@@ -14,20 +14,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.asPaddingValues
+import com.nuvio.app.core.ui.platformNativeBarButtonAnchor
+import com.nuvio.app.core.ui.platformPhysicalTopInset
+import com.nuvio.app.navigation.LocalUseNativeNavigation
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -62,6 +67,7 @@ import com.nuvio.app.core.ui.NuvioTokens
 import com.nuvio.app.core.ui.featherArtwork
 import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.formatRuntimeForDisplay
+import com.nuvio.app.features.player.MiniPlayerController
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.detail_logo_content_description
 import nuvio.composeapp.generated.resources.details_season_count
@@ -104,7 +110,7 @@ fun TabletDetailBackdrop(
         BackdropArtwork(
             meta = meta,
             gradientColor = backgroundColor,
-            cinematic = cinematic,
+            cinematic = false,
             modifier = if (cinematic) {
                 Modifier.graphicsLayer { alpha = 1f - scrollProgress() }
             } else {
@@ -119,14 +125,12 @@ fun TabletDetailBackdrop(
             onHeroTrailerReady = onHeroTrailerReady,
             onHeroTrailerFinished = onHeroTrailerFinished,
         )
-        if (!cinematic) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = scrollProgress() * 0.86f }
-                    .background(backgroundColor),
-            )
-        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = scrollProgress() * if (cinematic) 0.36f else 0.86f }
+                .background(backgroundColor),
+        )
     }
 }
 
@@ -202,7 +206,7 @@ private fun BackdropArtwork(
             )
         }
 
-        if (heroTrailerSourceUrl != null) {
+        if (heroTrailerSourceUrl != null && !MiniPlayerController.isActive) {
             HeroTrailerPlayerSurface(
                 sourceUrl = heroTrailerSourceUrl,
                 sourceAudioUrl = heroTrailerSourceAudioUrl,
@@ -275,6 +279,7 @@ fun TabletDetailHero(
     showOverallRatings: Boolean,
     isMdbListActive: Boolean,
     horizontalPadding: Dp,
+    viewportHeight: Dp,
     heroTrailerSourceUrl: String?,
     heroTrailerReady: Boolean,
     heroTrailerMuted: Boolean,
@@ -291,23 +296,25 @@ fun TabletDetailHero(
     )
     var logoLoadError by remember(meta.id, meta.logo) { mutableStateOf(false) }
     val logoUrl = meta.logo?.takeIf { it.isNotBlank() }
+    val heroMinHeight = if (viewportHeight > 0.dp) viewportHeight else TabletHeroHeight
+    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = TabletHeroHeight)
+            .heightIn(min = heroMinHeight)
             .onSizeChanged { onHeightChanged(it.height) },
     ) {
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(LocalVerticalBarPadding.current)
-                .widthIn(max = 760.dp)
+                .fillMaxWidth()
                 .padding(
                     start = horizontalPadding,
-                    end = space.s32,
+                    end = horizontalPadding,
                     top = TabletHeroTopInset,
-                    bottom = space.s40,
+                    bottom = bottomInset + space.s24,
                 ),
         ) {
             if (logoUrl != null && !logoLoadError) {
@@ -390,21 +397,29 @@ fun TabletDetailHero(
                 )
             }
             if (actions != null) {
-                Spacer(modifier = Modifier.height(space.s28))
+                Spacer(modifier = Modifier.height(space.s24))
                 actions()
             }
         }
 
         if (heroTrailerSourceUrl != null) {
+            val useNativeNavigation = LocalUseNativeNavigation.current
+            val nativeBarAnchor = if (useNativeNavigation) platformNativeBarButtonAnchor() else null
+            val muteTopPadding = when {
+                nativeBarAnchor != null -> nativeBarAnchor.centerY - 20.dp
+                useNativeNavigation -> platformPhysicalTopInset() + space.s8
+                else -> WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + space.s8
+            }
+            val muteEndPadding = nativeBarAnchor?.let { it.trailingCenterX - 20.dp } ?: horizontalPadding
             Surface(
                 onClick = onHeroTrailerMuteToggle,
                 enabled = heroTrailerReady,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(LocalVerticalBarPadding.current)
+                    .padding(if (nativeBarAnchor != null) PaddingValues() else LocalVerticalBarPadding.current)
                     .padding(
-                        top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + space.s8,
-                        end = horizontalPadding,
+                        top = muteTopPadding,
+                        end = muteEndPadding,
                     )
                     .size(40.dp)
                     .graphicsLayer { alpha = trailerAlpha },
@@ -414,7 +429,7 @@ fun TabletDetailHero(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = if (heroTrailerMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                        imageVector = if (heroTrailerMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp),
                     )
@@ -440,8 +455,6 @@ private fun TabletHeroMetaRow(meta: MetaDetails, showImdbRating: Boolean) {
         ?.toDoubleOrNull()
         ?.takeIf { it > 0.0 }
         ?.let(::formatOneDecimal)
-    val ratingMedia = remember(meta) { meta.ratingReference() }
-    val ratingState by rememberRatingState(ratingMedia)
     val itemStyle = MaterialTheme.typography.titleSmall.copy(
         fontSize = NuvioTokens.Type.bodyLg,
         fontWeight = FontWeight.Bold,
@@ -473,13 +486,6 @@ private fun TabletHeroMetaRow(meta: MetaDetails, showImdbRating: Boolean) {
                     color = ImdbYellow,
                 )
             }
-        }
-        if (ratingState.isAvailable) {
-            DetailRating(
-                media = ratingMedia,
-                title = meta.name,
-                state = ratingState,
-            )
         }
     }
 }

@@ -55,12 +55,14 @@ import com.nuvio.app.core.ui.PlatformBackHandler
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.shimmer
 import com.nuvio.app.features.streams.ProviderFilterRow
+import com.nuvio.app.features.streams.displayName
 import com.nuvio.app.features.streams.StreamsUiState
 import com.nuvio.app.features.streams.rememberRefreshRotation
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.collections_tab_all
 import nuvio.composeapp.generated.resources.streams_refresh
 import org.jetbrains.compose.resources.stringResource
+import com.nuvio.app.core.ui.glass.ambientLiquidGlass
 
 @Composable
 internal fun PlayerSidePanel(
@@ -114,7 +116,14 @@ internal fun PlayerSidePanel(
                     .width(resolvedWidth)
                     .fillMaxHeight()
                     .clip(shape)
-                    .background(tokens.colors.surfaceElevated)
+                    .ambientLiquidGlass(
+                        shape = shape,
+                        tint = tokens.colors.surfaceElevated.copy(alpha = tokens.colors.surfaceElevated.alpha * 0.72f),
+                        fallback = tokens.colors.surfaceElevated,
+                        blurRadius = 28.dp,
+                        refractionHeight = 10.dp,
+                        refractionAmount = 18.dp,
+                    )
                     .clickable(
                         interactionSource = panelInteraction,
                         indication = null,
@@ -227,7 +236,7 @@ internal fun PlayerProviderFilterRow(
         },
     ) { group, isSelected, onClick ->
         AddonFilterChip(
-            label = group?.addonName ?: stringResource(Res.string.collections_tab_all),
+            label = group?.displayName() ?: stringResource(Res.string.collections_tab_all),
             isSelected = isSelected,
             isLoading = group?.isLoading == true,
             hasError = group?.error != null,

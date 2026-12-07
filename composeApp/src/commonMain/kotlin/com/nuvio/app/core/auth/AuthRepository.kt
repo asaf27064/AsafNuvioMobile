@@ -41,6 +41,7 @@ object AuthRepository {
     private var initialized = false
     private var sessionStatusJob: Job? = null
     private var validatedRemoteUserId: String? = null
+    private var trustNextSessionWithoutValidation = false
     private val refreshMutex = Mutex()
 
     fun initialize() {
@@ -95,6 +96,11 @@ object AuthRepository {
 
     private suspend fun validateRemoteSession(userId: String): Boolean {
         if (userId.isBlank() || validatedRemoteUserId == userId) return true
+        if (trustNextSessionWithoutValidation) {
+            trustNextSessionWithoutValidation = false
+            validatedRemoteUserId = userId
+            return true
+        }
 
         return runCatching {
             SupabaseProvider.client.auth.retrieveUserForCurrentSession(false)
@@ -131,6 +137,7 @@ object AuthRepository {
             this.email = email
             this.password = password
         }
+        trustNextSessionWithoutValidation = true
         Unit
     }.onFailure { e ->
         log.e(e) { "Email sign-up failed" }
@@ -144,6 +151,7 @@ object AuthRepository {
             this.email = email
             this.password = password
         }
+        trustNextSessionWithoutValidation = true
     }.onFailure { e ->
         log.e(e) { "Email sign-in failed" }
         _error.value = e.safeAuthErrorDescription()
@@ -152,6 +160,7 @@ object AuthRepository {
 
     suspend fun signOut(): Result<Unit> {
         _error.value = null
+        val accountUserId = (state.value as? AuthState.Authenticated)?.userId
         val anonymousRead = runCatching { AuthStorage.loadAnonymousUserId() }
         val wasAnonymous = anonymousRead.getOrNull() != null
         val anonymousClear = runCatching { AuthStorage.clearAnonymousUserId() }
@@ -170,7 +179,7 @@ object AuthRepository {
         } else {
             Result.success(Unit)
         }
-        val localCleanup = runCatching { LocalAccountDataCleaner.wipe() }
+        val localCleanup = runCatching { LocalAccountDataCleaner.wipe(accountUserId) }
         _state.value = AuthState.Unauthenticated
 
         val failure = anonymousRead.exceptionOrNull()
@@ -236,20 +245,23 @@ object AuthRepository {
     }
 
     private suspend fun clearLocalSessionAfterRemoteInvalidation() {
+        val accountUserId = (state.value as? AuthState.Authenticated)?.userId
         AuthStorage.saveFlag(KEY_HAD_ACCOUNT_SESSION, false)
         runCatching {
             SupabaseProvider.client.auth.clearSession()
         }.onFailure { e ->
             log.w(e) { "Failed to clear Supabase session after remote invalidation; continuing local reset" }
         }
-        resetAfterLostSession()
+        resetAfterLostSession(accountUserId)
     }
 
-    private suspend fun resetAfterLostSession() {
+    private suspend fun resetAfterLostSession(
+        accountUserId: String? = (state.value as? AuthState.Authenticated)?.userId,
+    ) {
         val notice = runCatching { getString(Res.string.auth_notice_signed_out) }.getOrNull()
         AuthStorage.clearAnonymousUserId()
         validatedRemoteUserId = null
-        val localCleanup = runCatching { LocalAccountDataCleaner.wipe() }
+        val localCleanup = runCatching { LocalAccountDataCleaner.wipe(accountUserId) }
         AuthStorage.saveFlag(KEY_HAD_ACCOUNT_SESSION, false)
         AuthStorage.saveFlag(KEY_SIGNED_OUT_NOTICE, true)
         _error.value = notice
@@ -261,12 +273,13 @@ object AuthRepository {
 
     suspend fun deleteAccount(): Result<Unit> = runCatching {
         _error.value = null
+        val accountUserId = (state.value as? AuthState.Authenticated)?.userId
         SupabaseProvider.client.functions.invoke("delete-account")
         AuthStorage.saveFlag(KEY_HAD_ACCOUNT_SESSION, false)
         SupabaseProvider.client.auth.signOut()
         validatedRemoteUserId = null
         try {
-            LocalAccountDataCleaner.wipe()
+            LocalAccountDataCleaner.wipe(accountUserId)
         } finally {
             _state.value = AuthState.Unauthenticated
         }

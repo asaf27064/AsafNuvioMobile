@@ -2,25 +2,30 @@ package com.nuvio.app.features.notifications
 
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.deeplink.buildMetaDeepLinkUrl
-import com.nuvio.app.features.calendar.CalendarRepository
-import com.nuvio.app.features.calendar.CalendarSeries
+import com.nuvio.app.features.addons.AddonRepository
+import com.nuvio.app.features.details.MetaDetailsRepository
+import com.nuvio.app.features.library.LibraryItem
+import com.nuvio.app.features.library.LibraryRepository
+import com.nuvio.app.features.library.LibraryUiState
 import com.nuvio.app.features.profiles.ProfileRepository
+import com.nuvio.app.core.time.EpisodeReleaseDatePlatform
 import com.nuvio.app.features.watchprogress.CurrentDateProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.decodeFromString
@@ -30,7 +35,8 @@ import org.jetbrains.compose.resources.getString
 import kotlinx.serialization.json.Json
 
 object EpisodeReleaseNotificationsRepository {
-    private const val calendarWaitMs = 15_000L
+    private const val metadataFetchConcurrency = 4
+    private const val testNotificationDelaySeconds = 1L
 
     private val log = Logger.withTag("EpisodeReleaseNotifications")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -46,18 +52,38 @@ object EpisodeReleaseNotificationsRepository {
     @Volatile
     private var hasLoaded = false
     @Volatile
-    private var scheduledRequests: List<EpisodeReleaseNotificationRequest>? = null
+    private var trackedShowsByKey: Map<String, TrackedFollowedShow> = emptyMap()
+    @Volatile
+    private var cachedRequestsByShowKey: Map<String, List<EpisodeReleaseNotificationRequest>> = emptyMap()
+
+    private val refreshRequests = Channel<Unit>(Channel.CONFLATED)
 
     init {
         scope.launch {
-            _uiState.map { it.isEnabled }.distinctUntilChanged().collectLatest { enabled ->
-                if (!enabled) return@collectLatest
-                coroutineScope {
-                    launch { CalendarRepository.refreshOnTargetChanges() }
-                    CalendarRepository.completedRefreshes.collect { refreshScheduledNotifications() }
+            for (ignored in refreshRequests) {
+                runCatching { refreshScheduledNotifications() }
+                    .onFailure { error ->
+                        log.e(error) { "Failed to refresh episode release notifications" }
+                    }
+            }
+        }
+        scope.launch {
+            LibraryRepository.uiState.collectLatest { state ->
+                if (!hasLoaded) return@collectLatest
+
+                val changed = reconcileTrackedShows(state)
+                if (changed) {
+                    persist()
+                    if (_uiState.value.isEnabled) {
+                        requestRefresh()
+                    }
                 }
             }
         }
+    }
+
+    private fun requestRefresh() {
+        refreshRequests.trySend(Unit)
     }
 
     fun ensureLoaded() {
@@ -77,9 +103,14 @@ object EpisodeReleaseNotificationsRepository {
 
     fun clearLocalState() {
         hasLoaded = false
+        trackedShowsByKey = emptyMap()
+        cachedRequestsByShowKey = emptyMap()
         _uiState.value = EpisodeReleaseNotificationsUiState()
         scope.launch {
-            clearScheduledNotifications()
+            runCatching { EpisodeReleaseNotificationPlatform.clearScheduledEpisodeReleaseNotifications() }
+                .onFailure { error ->
+                    log.w { "Failed to clear scheduled episode release notifications: ${error.message}" }
+                }
         }
     }
 
@@ -90,23 +121,28 @@ object EpisodeReleaseNotificationsRepository {
         _uiState.value = _uiState.value.copy(
             isEnabled = enabled,
             isLoading = false,
+            isSendingTest = false,
+            statusMessage = null,
             errorMessage = null,
         )
         persist()
 
-        scope.launch {
-            refreshScheduledNotifications()
-        }
+        requestRefresh()
     }
 
     fun setEnabled(enabled: Boolean) {
         ensureLoaded()
         scope.launch {
             if (!enabled) {
-                clearScheduledNotifications()
+                runCatching { EpisodeReleaseNotificationPlatform.clearScheduledEpisodeReleaseNotifications() }
+                    .onFailure { error ->
+                        log.w { "Failed to clear episode release notifications: ${error.message}" }
+                    }
                 _uiState.value = _uiState.value.copy(
                     isEnabled = false,
                     isLoading = false,
+                    scheduledCount = 0,
+                    statusMessage = null,
                     errorMessage = null,
                 )
                 persist()
@@ -129,6 +165,8 @@ object EpisodeReleaseNotificationsRepository {
                     isEnabled = false,
                     isLoading = false,
                     permissionGranted = false,
+                    scheduledCount = 0,
+                    statusMessage = null,
                     errorMessage = getString(Res.string.settings_notifications_permission_disabled),
                 )
                 persist()
@@ -139,6 +177,7 @@ object EpisodeReleaseNotificationsRepository {
                 isEnabled = true,
                 isLoading = false,
                 permissionGranted = true,
+                statusMessage = null,
                 errorMessage = null,
             )
             persist()
@@ -146,16 +185,79 @@ object EpisodeReleaseNotificationsRepository {
         }
     }
 
-    fun refreshAsync() {
+    fun sendTestNotification() {
         ensureLoaded()
         scope.launch {
-            refreshScheduledNotifications()
+            val target = currentTestTarget()
+            if (target == null) {
+                _uiState.value = _uiState.value.copy(
+                    isSendingTest = false,
+                    statusMessage = null,
+                    errorMessage = getString(Res.string.settings_notifications_test_requires_saved_show),
+                )
+                return@launch
+            }
+
+            _uiState.value = _uiState.value.copy(
+                isSendingTest = true,
+                statusMessage = null,
+                errorMessage = null,
+            )
+
+            val granted = runCatching { EpisodeReleaseNotificationPlatform.requestAuthorization() }
+                .onFailure { error ->
+                    log.e(error) { "Failed to request permission for test notification" }
+                }
+                .getOrDefault(false)
+
+            if (!granted) {
+                _uiState.value = _uiState.value.copy(
+                    isSendingTest = false,
+                    permissionGranted = false,
+                    statusMessage = null,
+                    errorMessage = getString(Res.string.settings_notifications_permission_disabled),
+                )
+                return@launch
+            }
+
+            val request = EpisodeReleaseNotificationRequest(
+                requestId = "episode-release-test-${ProfileRepository.activeProfileId}-${EpisodeReleaseDatePlatform.nowEpochMs()}",
+                notificationTitle = target.name,
+                notificationBody = getString(Res.string.notifications_test_preview_body),
+                releaseDateIso = CurrentDateProvider.todayIsoDate(),
+                deepLinkUrl = buildMetaDeepLinkUrl(type = target.type, id = target.id),
+                backdropUrl = target.banner ?: target.poster,
+            )
+
+            runCatching {
+                EpisodeReleaseNotificationPlatform.showTestNotification(request)
+            }.onFailure { error ->
+                log.e(error) { "Failed to send test notification" }
+            }.onSuccess {
+                _uiState.value = _uiState.value.copy(
+                    isSendingTest = false,
+                    permissionGranted = true,
+                    statusMessage = getString(Res.string.notifications_test_sent_for, target.name),
+                    errorMessage = null,
+                )
+            }.onFailure {
+                _uiState.value = _uiState.value.copy(
+                    isSendingTest = false,
+                    permissionGranted = true,
+                    statusMessage = null,
+                    errorMessage = getString(Res.string.notifications_test_send_failed),
+                )
+            }
         }
+    }
+
+    fun refreshAsync() {
+        ensureLoaded()
+        requestRefresh()
     }
 
     private fun loadFromDisk() {
         hasLoaded = true
-        scheduledRequests = null
 
         val payload = EpisodeReleaseNotificationsStorage.loadPayload().orEmpty().trim()
         val stored = payload.takeIf { it.isNotEmpty() }
@@ -167,17 +269,32 @@ object EpisodeReleaseNotificationsRepository {
                 }.getOrNull()
             }
 
+        trackedShowsByKey = buildMap {
+            stored?.followedShows.orEmpty().forEach { trackedShow ->
+                put(buildTrackedShowKey(trackedShow.contentType, trackedShow.contentId), trackedShow)
+            }
+        }
+        cachedRequestsByShowKey = stored?.cachedRequests.orEmpty()
+
         _uiState.value = EpisodeReleaseNotificationsUiState(
             isEnabled = stored?.enabled ?: false,
             permissionGranted = false,
+            scheduledCount = 0,
+            testTargetTitle = null,
             errorMessage = null,
         )
+        updateTestTargetState()
     }
 
     private fun persist() {
         EpisodeReleaseNotificationsStorage.savePayload(
             json.encodeToString(
-                StoredEpisodeReleaseNotificationsPayload(enabled = _uiState.value.isEnabled),
+                StoredEpisodeReleaseNotificationsPayload(
+                    enabled = _uiState.value.isEnabled,
+                    followedShows = trackedShowsByKey.values
+                        .sortedWith(compareBy(TrackedFollowedShow::contentType, TrackedFollowedShow::contentId)),
+                    cachedRequests = cachedRequestsByShowKey,
+                ),
             ),
         )
     }
@@ -191,6 +308,7 @@ object EpisodeReleaseNotificationsRepository {
 
         _uiState.value = _uiState.value.copy(
             permissionGranted = granted,
+            testTargetTitle = currentTestTarget()?.name,
             errorMessage = when {
                 _uiState.value.isEnabled && !granted -> runBlocking { getString(Res.string.settings_notifications_permission_disabled) }
                 else -> _uiState.value.errorMessage
@@ -202,8 +320,47 @@ object EpisodeReleaseNotificationsRepository {
         }
     }
 
+    private fun reconcileTrackedShows(state: LibraryUiState): Boolean {
+        if (!state.isLoaded) return false
+
+        val seriesItems = state.items.filter { item -> isSeriesLibraryType(item.type) }
+        val nextTrackedShows = linkedMapOf<String, TrackedFollowedShow>()
+
+        seriesItems.forEach { item ->
+            val key = buildTrackedShowKey(item.type, item.id)
+            nextTrackedShows[key] = trackedShowsByKey[key]
+                ?: TrackedFollowedShow(
+                    contentId = item.id,
+                    contentType = item.type,
+                    followedOnIsoDate = inferFollowedOnIsoDate(item),
+                )
+        }
+
+        val changed = nextTrackedShows != trackedShowsByKey
+        if (changed) {
+            trackedShowsByKey = nextTrackedShows.toMap()
+        }
+        updateTestTargetState()
+        return changed
+    }
+
+    private fun inferFollowedOnIsoDate(item: LibraryItem): String {
+        if (item.savedAtEpochMs >= MinReasonableSavedAtEpochMs) {
+            return EpisodeReleaseNotificationsClock.isoDateFromEpochMs(item.savedAtEpochMs)
+        }
+        return CurrentDateProvider.todayIsoDate()
+    }
+
     private suspend fun refreshScheduledNotifications() {
         refreshMutex.withLock {
+            LibraryRepository.ensureLoaded()
+
+            val currentLibraryState = LibraryRepository.uiState.value
+            val trackedShowsChanged = reconcileTrackedShows(currentLibraryState)
+            if (trackedShowsChanged) {
+                persist()
+            }
+
             val permissionGranted = runCatching { EpisodeReleaseNotificationPlatform.notificationsAuthorized() }
                 .onFailure { error ->
                     log.w { "Failed to refresh episode release notification permission: ${error.message}" }
@@ -211,10 +368,15 @@ object EpisodeReleaseNotificationsRepository {
                 .getOrDefault(false)
 
             if (!_uiState.value.isEnabled || !permissionGranted) {
-                clearScheduledNotifications()
+                runCatching { EpisodeReleaseNotificationPlatform.clearScheduledEpisodeReleaseNotifications() }
+                    .onFailure { error ->
+                        log.w { "Failed to clear scheduled episode release notifications: ${error.message}" }
+                    }
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     permissionGranted = permissionGranted,
+                    scheduledCount = 0,
+                    testTargetTitle = currentTestTarget()?.name,
                     errorMessage = if (_uiState.value.isEnabled && !permissionGranted) {
                         runBlocking { getString(Res.string.settings_notifications_permission_disabled) }
                     } else {
@@ -224,65 +386,116 @@ object EpisodeReleaseNotificationsRepository {
                 return
             }
 
-            CalendarRepository.ensureSourcesLoaded()
-            val series = withTimeoutOrNull(calendarWaitMs) { CalendarRepository.series.first() } ?: return
-            val requests = buildUpcomingRequests(series)
-            if (requests != scheduledRequests) {
-                scheduledRequests = runCatching { EpisodeReleaseNotificationPlatform.scheduleEpisodeReleaseNotifications(requests) }
-                    .onFailure { error ->
-                        log.e(error) { "Failed to schedule episode release notifications" }
+            _uiState.value = _uiState.value.copy(
+                isLoading = true,
+                permissionGranted = true,
+                errorMessage = null,
+            )
+
+            if (trackedShowsByKey.isEmpty()) {
+                runCatching { EpisodeReleaseNotificationPlatform.clearScheduledEpisodeReleaseNotifications() }
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    scheduledCount = 0,
+                    testTargetTitle = currentTestTarget()?.name,
+                    errorMessage = null,
+                )
+                return
+            }
+
+            AddonRepository.initialize()
+            withTimeoutOrNull(10_000L) {
+                AddonRepository.awaitManifestsLoaded()
+            }
+
+            val todayIso = CurrentDateProvider.todayIsoDate()
+            val semaphore = Semaphore(metadataFetchConcurrency)
+            val requestsByShowKey = trackedShowsByKey.map { (showKey, trackedShow) ->
+                scope.async {
+                    val built = semaphore.withPermit {
+                        buildRequestsForShow(trackedShow)
                     }
-                    .map { requests }
-                    .getOrNull()
+                    val showRequests = (built ?: cachedRequestsByShowKey[showKey].orEmpty())
+                        .filter { request -> request.releaseDateIso >= todayIso }
+                    showKey to showRequests
+                }
+            }.awaitAll().toMap()
+
+            cachedRequestsByShowKey = requestsByShowKey
+            persist()
+
+            val requests = requestsByShowKey.values
+                .flatten()
+                .distinctBy(EpisodeReleaseNotificationRequest::requestId)
+                .sortedBy(EpisodeReleaseNotificationRequest::releaseDateIso)
+
+            runCatching {
+                EpisodeReleaseNotificationPlatform.scheduleEpisodeReleaseNotifications(requests)
+            }.onFailure { error ->
+                log.e(error) { "Failed to schedule episode release notifications" }
             }
 
             _uiState.value = _uiState.value.copy(
                 isLoading = false,
                 permissionGranted = true,
+                scheduledCount = requests.size,
+                testTargetTitle = currentTestTarget()?.name,
                 errorMessage = null,
             )
         }
     }
 
-    private suspend fun clearScheduledNotifications() {
-        scheduledRequests = null
-        runCatching { EpisodeReleaseNotificationPlatform.clearScheduledEpisodeReleaseNotifications() }
-            .onFailure { error ->
-                log.w { "Failed to clear scheduled episode release notifications: ${error.message}" }
-            }
+    private fun updateTestTargetState() {
+        _uiState.value = _uiState.value.copy(
+            testTargetTitle = currentTestTarget()?.name,
+        )
     }
 
-    private fun buildUpcomingRequests(series: List<CalendarSeries>): List<EpisodeReleaseNotificationRequest> {
-        val profileId = ProfileRepository.activeProfileId
-        val todayIsoDate = CurrentDateProvider.todayIsoDate()
-        return series.flatMap { show ->
-            show.episodes.mapNotNull { episode ->
-                val releaseDate = releaseDateIso(episode.released)
-                    ?.takeIf { it >= todayIsoDate }
-                    ?: return@mapNotNull null
+    private fun currentTestTarget(): LibraryItem? {
+        LibraryRepository.ensureLoaded()
+        val libraryItems = LibraryRepository.uiState.value.items
+        return libraryItems.firstOrNull { item -> isSeriesLibraryType(item.type) }
+            ?: libraryItems.firstOrNull()
+    }
 
-                EpisodeReleaseNotificationRequest(
-                    requestId = buildEpisodeReleaseNotificationId(
-                        profileId = profileId,
-                        contentType = show.contentType,
-                        contentId = show.contentId,
-                        episodeId = episode.videoId,
-                        releaseDateIso = releaseDate,
-                    ),
-                    notificationTitle = show.name.ifBlank { show.contentId },
-                    notificationBody = buildEpisodeReleaseNotificationBody(
-                        seasonNumber = episode.season,
-                        episodeNumber = episode.episode,
-                        episodeTitle = episode.title,
-                    ),
+    private suspend fun buildRequestsForShow(trackedShow: TrackedFollowedShow): List<EpisodeReleaseNotificationRequest>? {
+        val meta = runCatching {
+            MetaDetailsRepository.fetch(
+                type = trackedShow.contentType,
+                id = trackedShow.contentId,
+                cacheResult = false,
+            )
+        }.onFailure { error ->
+            log.w { "Failed to resolve metadata for ${trackedShow.contentType}:${trackedShow.contentId}: ${error.message}" }
+        }.getOrNull() ?: return null
+
+        val showTitle = meta.name.ifBlank { trackedShow.contentId }
+        return meta.videos.mapNotNull { episode ->
+            val releaseDate = releaseDateIso(episode.released) ?: return@mapNotNull null
+            if (releaseDate < trackedShow.followedOnIsoDate) return@mapNotNull null
+            if (episode.season == null && episode.episode == null) return@mapNotNull null
+
+            EpisodeReleaseNotificationRequest(
+                requestId = buildEpisodeReleaseNotificationId(
+                    profileId = ProfileRepository.activeProfileId,
+                    contentType = trackedShow.contentType,
+                    contentId = trackedShow.contentId,
+                    episodeId = episode.id,
                     releaseDateIso = releaseDate,
-                    deepLinkUrl = buildMetaDeepLinkUrl(
-                        type = show.contentType,
-                        id = show.contentId,
-                    ),
-                    backdropUrl = show.background ?: episode.thumbnail ?: show.poster,
-                )
-            }
-        }.sortedBy { it.releaseDateIso }
+                ),
+                notificationTitle = showTitle,
+                notificationBody = buildEpisodeReleaseNotificationBody(
+                    seasonNumber = episode.season,
+                    episodeNumber = episode.episode,
+                    episodeTitle = episode.title,
+                ),
+                releaseDateIso = releaseDate,
+                deepLinkUrl = buildMetaDeepLinkUrl(
+                    type = trackedShow.contentType,
+                    id = trackedShow.contentId,
+                ),
+                backdropUrl = meta.background ?: episode.thumbnail ?: episode.seasonPoster ?: meta.poster,
+            )
+        }
     }
 }

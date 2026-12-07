@@ -22,10 +22,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.interop.UIKitViewController
 import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import co.touchlab.kermit.Logger
+import com.nuvio.app.core.logging.InAppLogger
+import com.nuvio.app.core.ui.collectAfterPlayback
+import com.nuvio.app.core.ui.trimImageMemoryForPlayback
 import com.nuvio.app.features.autosync.AutoSyncMpvCoordinator
 import com.nuvio.app.features.autosync.AutoSyncMpvEngineController
 import com.nuvio.app.features.audiosync.createIosAudioSyncFallback
@@ -61,7 +65,11 @@ actual fun PlatformPlayerSurface(
     initialPositionRequestKey: String?,
     resizeMode: PlayerResizeMode,
     playbackEngine: AndroidPlaybackEngine?,
+    animeContent: Boolean,
     useNativeController: Boolean,
+    discPlaybackEnabled: Boolean,
+    liveStream: Boolean,
+    controlsVisible: Boolean,
     onInitialPositionHandled: (key: String, handled: Boolean) -> Unit,
     onControllerReady: (PlayerEngineController) -> Unit,
     onSnapshot: (PlayerPlaybackSnapshot) -> Unit,
@@ -75,46 +83,107 @@ actual fun PlatformPlayerSurface(
     PlayerSettingsRepository.ensureLoaded()
     val playerSettings by PlayerSettingsRepository.uiState.collectAsStateWithLifecycle()
     val latestPlayerSettings = rememberUpdatedState(playerSettings)
-    var subtitleText by remember(sourceUrl) { mutableStateOf("") }
+    val experimentalSinglePrimaryPictureInPictureEnabled =
+        IosExperimentalPictureInPictureSettingsStorage.loadSinglePrimaryRendererEnabled()
+    var subtitleText by remember { mutableStateOf("") }
+    LaunchedEffect(sourceUrl) { subtitleText = "" }
     var subtitleStyle by remember { mutableStateOf(SubtitleStyleState.DEFAULT) }
 
+    LaunchedEffect(Unit) { trimImageMemoryForPlayback() }
+    DisposableEffect(Unit) { onDispose { collectAfterPlayback() } }
     val bridge = remember {
         NuvioPlayerBridgeFactory.create()
     }
 
     if (bridge == null) {
         LaunchedEffect(Unit) {
+            InAppLogger.error("Player/iOS", "MPV bridge unavailable")
             latestOnError.value(getString(Res.string.player_error_mpv_unavailable))
         }
         return
     }
 
+    bridge.setExperimentalSinglePrimaryPictureInPictureEnabled(experimentalSinglePrimaryPictureInPictureEnabled)
+
+    val latestAnimeContent = rememberUpdatedState(animeContent)
+
+    val effectiveAnimePreset = when {
+        playerSettings.animePresetIndex in 1..3 -> playerSettings.animePresetIndex
+        playerSettings.androidAnimeUpscaleEnabled || playerSettings.androidAnimeLineSharpenEnabled -> 1
+        else -> 0
+    }
+    var animeChainFlags by remember { mutableStateOf<Pair<Boolean, Boolean>?>(null) }
+    val latestAnimeChainFlags = rememberUpdatedState(animeChainFlags)
+    var surfaceSize by remember { mutableStateOf(IntSize.Zero) }
+    val latestSurfaceSize = rememberUpdatedState(surfaceSize)
+    var highResolutionSource by remember { mutableStateOf(false) }
+    val appliedAnimePreset = IosAnimeShaders.presetForSource(effectiveAnimePreset, highResolutionSource)
+
+    LaunchedEffect(
+        bridge,
+        animeContent,
+        appliedAnimePreset,
+        playerSettings.animeAllMedia,
+    ) {
+        val active = appliedAnimePreset > 0 && (animeContent || playerSettings.animeAllMedia)
+        val paths = if (active) IosAnimeShaders.shaderPaths(appliedAnimePreset) else emptyList()
+        bridge.setAnimeShaderPaths(paths)
+        animeChainFlags = if (paths.isNotEmpty()) {
+            IosAnimeShaders.chainFlags(appliedAnimePreset)
+        } else {
+            null
+        }
+    }
+
+    val motionSmoothingActive = playerSettings.iosInterpolationEnabled &&
+        (playerSettings.iosInterpolationAllMedia || animeContent)
+    LaunchedEffect(bridge, motionSmoothingActive) {
+        bridge.setMotionInterpolation(motionSmoothingActive)
+    }
+
     val controller = remember(bridge) {
         object : PlayerEngineController, PlayerSystemControlSource {
+            private var lastAppliedVolume: Float? = null
+            private var lastLoggedAudioTracks: String? = null
+
+            override fun networkSpeedBytesPerSecond(): Long? =
+                bridge.networkSpeedBytesPerSecond().takeIf { it >= 0L }
+
             override val keepsPlaybackInBackground: Boolean
                 get() = bridge.getKeepsPlaybackInBackground()
+
+            override val supportsNightMode: Boolean
+                get() = bridge.isNightModeSupported()
 
             override fun setSystemControlHandler(handler: PlayerSystemControlHandler?) {
                 bridge.setSystemControlHandler(handler)
             }
 
             override fun play() {
+                InAppLogger.debug("Player/iOS", "control play positionMs=${bridge.getPositionMs()}")
                 bridge.play()
             }
 
             override fun pause() {
+                InAppLogger.debug("Player/iOS", "control pause positionMs=${bridge.getPositionMs()}")
                 bridge.pause()
             }
 
             override fun seekTo(positionMs: Long) {
-                bridge.seekTo(positionMs)
+                val targetMs = positionMs.coerceAtLeast(0L)
+                InAppLogger.info("Player/iOS", "control seekTo fromMs=${bridge.getPositionMs()} targetMs=$targetMs")
+                bridge.seekTo(targetMs)
             }
 
             override fun seekBy(offsetMs: Long) {
+                val currentMs = bridge.getPositionMs().coerceAtLeast(0L)
+                val targetMs = (currentMs + offsetMs).coerceAtLeast(0L)
+                InAppLogger.info("Player/iOS", "control seekBy offsetMs=$offsetMs fromMs=$currentMs targetMs=$targetMs")
                 bridge.seekBy(offsetMs)
             }
 
             override fun retry() {
+                InAppLogger.info("Player/iOS", "control retry positionMs=${bridge.getPositionMs()}")
                 bridge.retry()
             }
 
@@ -138,21 +207,66 @@ actual fun PlatformPlayerSurface(
                 }
             }
 
+            override fun isPictureInPictureSupported(): Boolean = bridge.isPictureInPictureSupported()
+
+            override fun startPictureInPicture() {
+                bridge.startPictureInPicture()
+            }
+
+            override fun setVideoZoom(scale: Float) {
+                bridge.setVideoZoom(scale.toDouble())
+            }
+
+            override fun releaseForExit() {
+                bridge.releaseForExit()
+            }
+
             override fun configureIosVideoOutput(settings: PlayerSettingsUiState) {
-                bridge.applyIosVideoOutputSettings(settings)
+                bridge.applyIosVideoOutputSettings(
+                    settings,
+                    interpolation = settings.iosInterpolationEnabled &&
+                        (settings.iosInterpolationAllMedia || latestAnimeContent.value),
+                )
             }
 
             override fun setPlaybackSpeed(speed: Float) {
+                InAppLogger.info("Player/iOS", "control speed=$speed")
                 bridge.setPlaybackSpeed(speed)
             }
 
+            override fun currentPlayerVolume(): PlayerAudioLevel {
+                val current = bridge.getVolume().coerceIn(0f, 2f)
+                return PlayerAudioLevel(
+                    fraction = current,
+                    isMuted = current <= 0.001f,
+                )
+            }
+
+            override fun setPlayerVolume(level: Float): PlayerAudioLevel {
+                val target = level.coerceIn(0f, 2f)
+                if (target != lastAppliedVolume) {
+                    lastAppliedVolume = target
+                    bridge.setVolume(target)
+                }
+                return PlayerAudioLevel(
+                    fraction = target,
+                    isMuted = target <= 0.001f,
+                )
+            }
+
             override fun setMuted(muted: Boolean) {
+                InAppLogger.debug("Player/iOS", "control muted=$muted")
                 bridge.setMuted(muted)
             }
 
+            private var cachedAudioTracks: List<AudioTrack>? = null
+            private var cachedAudioGeneration = Long.MIN_VALUE
+
             override fun getAudioTracks(): List<AudioTrack> {
+                val generation = bridge.getTracksGeneration()
+                cachedAudioTracks?.let { if (generation == cachedAudioGeneration && generation >= 0) return it }
                 val count = bridge.getAudioTrackCount()
-                return (0 until count).map { i ->
+                val tracks = (0 until count).map { i ->
                     AudioTrack(
                         index = bridge.getAudioTrackIndex(i),
                         id = bridge.getAudioTrackId(i),
@@ -161,6 +275,15 @@ actual fun PlatformPlayerSurface(
                         isSelected = bridge.isAudioTrackSelected(i),
                     )
                 }
+                val tracksLog =
+                    "getAudioTracks count=${tracks.size} selected=${tracks.firstOrNull { it.isSelected }?.index ?: -1}"
+                if (tracksLog != lastLoggedAudioTracks) {
+                    lastLoggedAudioTracks = tracksLog
+                    InAppLogger.debug("Player/iOS", tracksLog)
+                }
+                cachedAudioTracks = tracks
+                cachedAudioGeneration = generation
+                return tracks
             }
 
             override fun getSubtitleTracks(): List<SubtitleTrack> {
@@ -184,13 +307,18 @@ actual fun PlatformPlayerSurface(
                     )
                 }
                 Logger.d(TAG) { "getSubtitleTracks: found ${tracks.size} tracks" }
+                InAppLogger.debug("Player/iOS", "getSubtitleTracks count=${tracks.size}")
                 return tracks
             }
 
             override fun selectAudioTrack(index: Int) {
                 // Convert from logical track index to mpv track id
                 val count = bridge.getAudioTrackCount()
-                if (count <= 0) return
+                InAppLogger.info("Player/iOS", "select audio track index=$index available=$count")
+                if (count <= 0) {
+                    InAppLogger.warn("Player/iOS", "select audio track ignored: no audio tracks")
+                    return
+                }
 
                 val trackId = (0 until count)
                     .firstNotNullOfOrNull { at ->
@@ -207,7 +335,10 @@ actual fun PlatformPlayerSurface(
                     }
 
                 if (trackId != null) {
+                    InAppLogger.debug("Player/iOS", "select audio track mpvId=$trackId")
                     bridge.selectAudioTrack(trackId)
+                } else {
+                    InAppLogger.warn("Player/iOS", "select audio track failed to resolve index=$index")
                 }
             }
 
@@ -222,11 +353,15 @@ actual fun PlatformPlayerSurface(
                 mpvChapters { name -> bridge.getProperty(name).ifBlank { null } }
 
             override fun selectSubtitleTrack(index: Int) {
+                InAppLogger.info("Player/iOS", "select subtitle track index=$index")
                 if (index < 0) {
                     bridge.selectSubtitleTrack(-1) // disable
                 } else {
                     val count = bridge.getSubtitleTrackCount()
-                    if (count <= 0) return
+                    if (count <= 0) {
+                        InAppLogger.warn("Player/iOS", "select subtitle track ignored: no subtitle tracks")
+                        return
+                    }
 
                     val trackId = (0 until count)
                         .firstNotNullOfOrNull { at ->
@@ -243,21 +378,27 @@ actual fun PlatformPlayerSurface(
                         }
 
                     if (trackId != null) {
+                        InAppLogger.debug("Player/iOS", "select subtitle track mpvId=$trackId")
                         bridge.selectSubtitleTrack(trackId)
+                    } else {
+                        InAppLogger.warn("Player/iOS", "select subtitle track failed to resolve index=$index")
                     }
                 }
             }
 
             override fun setSubtitleUri(url: String) {
                 Logger.d(TAG) { "setSubtitleUri: $url" }
+                InAppLogger.info("Player/iOS", "setSubtitleUri url=${InAppLogger.redactUrl(url)}")
                 bridge.setSubtitleUrl(url)
             }
 
             override fun clearExternalSubtitle() {
+                InAppLogger.info("Player/iOS", "clear external subtitle")
                 bridge.clearExternalSubtitle()
             }
 
             override fun clearExternalSubtitleAndSelect(trackIndex: Int) {
+                InAppLogger.info("Player/iOS", "clear external subtitle and select builtInIndex=$trackIndex")
                 val trackId = if (trackIndex < 0) {
                     -1
                 } else {
@@ -280,11 +421,14 @@ actual fun PlatformPlayerSurface(
                             }
                     }
                 }
+                InAppLogger.debug("Player/iOS", "clear external subtitle select mpvId=$trackId")
                 bridge.clearExternalSubtitleAndSelect(trackId)
             }
 
             override fun setSubtitleDelayMs(delayMs: Int) {
-                bridge.setSubtitleDelayMs(delayMs.coerceIn(SUBTITLE_DELAY_MIN_MS, SUBTITLE_DELAY_MAX_MS))
+                val targetMs = delayMs.coerceIn(SUBTITLE_DELAY_MIN_MS, SUBTITLE_DELAY_MAX_MS)
+                InAppLogger.info("Player/iOS", "set subtitle delay ms=$targetMs")
+                bridge.setSubtitleDelayMs(targetMs)
             }
 
             override val supportsAssStyleCustomization = true
@@ -292,6 +436,10 @@ actual fun PlatformPlayerSurface(
             override val rendersAssNatively = true
 
             override fun applySubtitleStyle(style: SubtitleStyleState) {
+                InAppLogger.debug(
+                    "Player/iOS",
+                    "apply subtitle style font=${style.fontSizeSp} bold=${style.bold} outline=${style.outlineEnabled}:${style.outlineWidth} bottom=${style.bottomOffset}",
+                )
                 subtitleStyle = style
                 bridge.applySubtitleStyle(
                     textColor = style.textColor.toMpvColorString(),
@@ -302,10 +450,26 @@ actual fun PlatformPlayerSurface(
                     fontSize = style.toMpvSubtitleFontSize(),
                     subPos = style.toMpvSubtitlePosition(),
                     stripSdh = style.stripSdh,
-                    styledOverlay = style.usesStyledOverlay,
+                    styledOverlay = style.requiresComposeStyledOverlay,
+                    outlineBlur = style.mpvNativeOutlineBlurLevel,
                     customizeAss = style.appearance.customizeAss,
                     assScale = style.assScale,
                 )
+            }
+
+            override fun setKeyboardShortcutsEnabled(enabled: Boolean) {
+                bridge.setKeyboardShortcutsEnabled(enabled)
+            }
+
+            override fun setKeyboardShortcutHandler(handler: ((PlayerKeyboardShortcut) -> Unit)?) {
+                if (handler == null) {
+                    bridge.setKeyboardShortcutHandler(null)
+                    return
+                }
+                // The bridge speaks plain strings so the Swift side stays free of Kotlin enums.
+                bridge.setKeyboardShortcutHandler { code ->
+                    PlayerKeyboardShortcut.fromWireCode(code)?.let(handler)
+                }
             }
         }
     }
@@ -354,28 +518,57 @@ actual fun PlatformPlayerSurface(
 
     // Load file and set initial state
     LaunchedEffect(bridge, sourceUrl, sourceAudioUrl, sourceHeaders, clearKeys, externalSubtitles) {
-        bridge.applyIosVideoOutputSettings(latestPlayerSettings.value)
+        InAppLogger.info(
+            "Player/iOS",
+            "load mpv url=${InAppLogger.redactUrl(sourceUrl)} audio=${!sourceAudioUrl.isNullOrBlank()} " +
+                "subtitles=${externalSubtitles.size} headers=${InAppLogger.headerKeys(sanitizePlaybackHeaders(sourceHeaders))} " +
+                "hwdec=${latestPlayerSettings.value.iosHardwareDecoderMode.mpvValue} toneMapping=${latestPlayerSettings.value.iosToneMappingMode.mpvValue}",
+        )
+        val loadSettings = latestPlayerSettings.value
+        bridge.applyIosVideoOutputSettings(
+            loadSettings,
+            interpolation = loadSettings.iosInterpolationEnabled &&
+                (loadSettings.iosInterpolationAllMedia || latestAnimeContent.value),
+        )
+        val playbackDrm = PlaybackDrmRegistry.forUrl(sourceUrl)
+        if (playbackDrm != null) {
+            InAppLogger.info("Player/iOS", "drm=${playbackDrm.logDescription}")
+            if (playbackDrm.isUnsupportedByMpv()) {
+                InAppLogger.warn("Player/iOS", "mpv only decrypts ClearKey keys from the playlist; this channel needs a license server")
+            }
+        }
+        val streamClearKeys = clearKeys?.takeIf { it.isNotBlank() && playbackDrm?.hasLocalClearKeys != true }
+        val lavfOptions = if (streamClearKeys != null) {
+            "${MpvBaseDemuxerLavfOptions},${clearKeyLavfOptions(streamClearKeys)}"
+        } else {
+            playbackDrm.mpvDemuxerLavfOptions()
+        }
+        val playbackSource = moveUrlCredentialsToHeader(sourceUrl, sourceHeaders)
         bridge.loadFileWithAudio(
-            videoUrl = sourceUrl,
+            videoUrl = playbackSource.url,
             audioUrl = sourceAudioUrl,
-            headersJson = encodePlaybackHeadersForBridge(sourceHeaders),
+            headersJson = encodePlaybackHeadersForBridge(playbackSource.headers),
             subtitlesJson = encodeExternalSubtitlesForBridge(externalSubtitles),
-            lavfOptions = clearKeys?.let(::clearKeyLavfOptions).orEmpty(),
+            lavfOptions = lavfOptions,
         )
         if (playWhenReady) {
+            InAppLogger.debug("Player/iOS", "initial play requested")
             bridge.play()
         } else {
+            InAppLogger.debug("Player/iOS", "initial pause requested")
             bridge.pause()
         }
     }
 
     // Update playWhenReady
     LaunchedEffect(bridge, playWhenReady) {
+        InAppLogger.debug("Player/iOS", "playWhenReady changed=$playWhenReady")
         if (playWhenReady) bridge.play() else bridge.pause()
     }
 
     // Update resize mode
     LaunchedEffect(bridge, resizeMode) {
+        InAppLogger.debug("Player/iOS", "resizeMode=$resizeMode")
         bridge.setResizeMode(
             when (resizeMode) {
                 PlayerResizeMode.Fit -> 0
@@ -386,27 +579,70 @@ actual fun PlatformPlayerSurface(
     }
 
     LaunchedEffect(bridge, playerSettings) {
-        bridge.applyIosVideoOutputSettings(playerSettings)
+        bridge.applyIosVideoOutputSettings(playerSettings, interpolation = motionSmoothingActive)
+    }
+
+    val nightMode = playerSettings.effectiveNightMode
+    LaunchedEffect(bridge, nightMode) {
+        bridge.setNightMode(
+            enabled = nightMode != NightMode.OFF,
+            filter = PlayerNightMode.mpvFilter(nightMode),
+            label = PlayerNightMode.MPV_FILTER_LABEL,
+        )
     }
 
     // Polling for snapshots
     LaunchedEffect(bridge) {
         var lastReportedError: String? = null
+        var chapters = emptyList<PlayerChapter>()
+        var chaptersDurationMs = 0L
         while (isActive) {
+            val durationMs = bridge.getDurationMs()
+            if (durationMs > 0L && durationMs != chaptersDurationMs) {
+                chaptersDurationMs = durationMs
+                chapters = PlayerChapters.normalize(mpvChapters { name -> bridge.getProperty(name).ifBlank { null } })
+            }
+            val videoWidth = bridge.getVideoWidth().coerceAtLeast(0)
+            val videoHeight = bridge.getVideoHeight().coerceAtLeast(0)
+            val isHighResolution = IosAnimeShaders.isHighResolutionSource(videoWidth, videoHeight)
+            if (videoHeight > 0 && isHighResolution != highResolutionSource) {
+                highResolutionSource = isHighResolution
+            }
+            val chainFlags = latestAnimeChainFlags.value
+            val surface = latestSurfaceSize.value
+            val animeStatus = if (chainFlags != null && videoWidth > 0 && videoHeight > 0) {
+                AnimeEnhancementStatus(
+                    lineSharpen = chainFlags.second,
+                    upscale = chainFlags.first,
+                    sourceWidth = videoWidth,
+                    sourceHeight = videoHeight,
+                    outputWidth = if (surface.width > 0) surface.width else videoWidth,
+                    outputHeight = if (surface.height > 0) surface.height else videoHeight,
+                )
+            } else {
+                null
+            }
             val snapshot = PlayerPlaybackSnapshot(
                 isLoading = bridge.getIsLoading(),
                 isOpening = bridge.getIsOpening(),
                 isPlaying = bridge.getIsPlaying(),
                 isEnded = bridge.getIsEnded(),
-                durationMs = bridge.getDurationMs(),
+                durationMs = durationMs,
                 positionMs = bridge.getPositionMs(),
                 bufferedPositionMs = bridge.getBufferedMs(),
                 playbackSpeed = bridge.getPlaybackSpeed(),
-            )
+                videoWidth = videoWidth,
+                videoHeight = videoHeight,
+                mediaInfoJson = bridge.getMediaInfoJson(),
+                chapters = chapters,
+            ).copy(animeEnhancement = animeStatus)
             latestOnSnapshot.value(snapshot)
             val errorMessage = bridge.getErrorMessage().ifBlank { null }
             if (errorMessage != lastReportedError) {
                 lastReportedError = errorMessage
+                if (errorMessage != null) {
+                    InAppLogger.error("Player/iOS", "Bridge error=$errorMessage")
+                }
                 latestOnError.value(errorMessage)
             }
             delay(250L)
@@ -417,6 +653,7 @@ actual fun PlatformPlayerSurface(
     DisposableEffect(bridge) {
         bridge.setSubtitleTextHandler { subtitleText = it }
         onDispose {
+            InAppLogger.info("Player/iOS", "destroy bridge positionMs=${bridge.getPositionMs()} durationMs=${bridge.getDurationMs()}")
             bridge.setSubtitleTextHandler(null)
             bridge.destroy()
         }
@@ -429,6 +666,7 @@ actual fun PlatformPlayerSurface(
             modifier = Modifier
                 .fillMaxSize()
                 .onSizeChanged { size ->
+                    surfaceSize = size
                     if (size.width > 1 && size.height > 1) {
                         bridge.syncVideoSurfaceLayout(
                             width = with(density) { size.width.toDp().value.toDouble() },
@@ -448,7 +686,12 @@ actual fun PlatformPlayerSurface(
             interactive = false,
         )
         val subtitleCues = remember(subtitleText) { parseMpvSubtitleText(subtitleText) }
-        StyledSubtitleOverlay(subtitleCues, subtitleStyle)
+        StyledSubtitleOverlay(
+            subtitleCues,
+            subtitleStyle,
+            videoResizeMode = resizeMode,
+            controlsVisible = controlsVisible,
+        )
         
         if (useNativeController) {
             var isPlayingLocal by remember { mutableStateOf(playWhenReady) }
@@ -481,7 +724,17 @@ actual fun PlatformPlayerSurface(
     }
 }
 
-private fun NuvioPlayerBridge.applyIosVideoOutputSettings(settings: PlayerSettingsUiState) {
+private fun NuvioPlayerBridge.applyIosVideoOutputSettings(
+    settings: PlayerSettingsUiState,
+    interpolation: Boolean,
+) {
+    InAppLogger.debug(
+        "Player/iOS",
+        "videoOutput hwdec=${settings.iosHardwareDecoderMode.mpvValue} targetColorspaceHint=${settings.iosTargetColorspaceHintEnabled} " +
+            "toneMapping=${settings.iosToneMappingMode.mpvValue} hdrComputePeak=${settings.iosHdrComputePeakEnabled} " +
+            "targetPrimaries=${settings.iosTargetPrimaries.mpvValue} targetTransfer=${settings.iosTargetTransfer.mpvValue} " +
+            "extendedDynamicRange=${settings.iosExtendedDynamicRangeEnabled} audioOutput=${settings.iosAudioOutputMode.mpvValue}",
+    )
     configureAudioOutput(audioOutput = settings.iosAudioOutputMode.mpvValue)
     configureVideoOutput(
         hardwareDecoder = settings.iosHardwareDecoderMode.mpvValue,
@@ -492,7 +745,7 @@ private fun NuvioPlayerBridge.applyIosVideoOutputSettings(settings: PlayerSettin
         targetTransfer = settings.iosTargetTransfer.mpvValue,
         extendedDynamicRange = settings.iosExtendedDynamicRangeEnabled,
         deband = settings.iosDebandEnabled,
-        interpolation = settings.iosInterpolationEnabled,
+        interpolation = interpolation,
         brightness = settings.iosBrightness,
         contrast = settings.iosContrast,
         saturation = settings.iosSaturation,
@@ -516,6 +769,7 @@ private fun Color.toMpvColorString(): String {
 
 private fun SubtitleStyleState.toMpvSubtitlePosition(): Int =
     (100 - (bottomOffset / 2)).coerceIn(0, 150)
+
 
 private fun SubtitleStyleState.toMpvSubtitleFontSize(): Float =
     (fontSizeSp * 3f).coerceIn(18f, 96f)

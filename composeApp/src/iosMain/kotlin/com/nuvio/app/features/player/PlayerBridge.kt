@@ -9,6 +9,7 @@ import platform.UIKit.UIViewController
 interface NuvioPlayerBridge {
     fun createPlayerViewController(): UIViewController
     fun loadFile(url: String)
+    fun setDemuxerLavfOptions(options: String)
     fun loadFileWithAudio(
         videoUrl: String,
         audioUrl: String?,
@@ -24,6 +25,11 @@ interface NuvioPlayerBridge {
     fun setSystemControlHandler(handler: PlayerSystemControlHandler?)
     fun getKeepsPlaybackInBackground(): Boolean
     fun retry()
+    fun isPictureInPictureSupported(): Boolean
+    fun getTracksGeneration(): Long
+    fun startPictureInPicture()
+    fun setVideoZoom(scale: Double)
+    fun setExperimentalSinglePrimaryPictureInPictureEnabled(enabled: Boolean)
     fun updateNowPlayingMetadata(
         title: String,
         subtitle: String?,
@@ -46,8 +52,15 @@ interface NuvioPlayerBridge {
         gamma: Int,
     )
     fun configureAudioOutput(audioOutput: String)
+    fun setAnimeShaderPaths(paths: List<String>)
+    fun setMotionInterpolation(enabled: Boolean)
+    fun setNightMode(enabled: Boolean, filter: String, label: String)
+    fun isNightModeSupported(): Boolean
     fun setPlaybackSpeed(speed: Float)
+    fun getVolume(): Float
+    fun setVolume(volume: Float)
     fun setMuted(muted: Boolean)
+    fun setEmbeddedPreviewMode(enabled: Boolean)
     fun setResizeMode(mode: Int) // 0=Fit, 1=Fill, 2=Zoom
     fun syncVideoSurfaceLayout(width: Double, height: Double)
     fun getAudioTrackCount(): Int
@@ -86,6 +99,7 @@ interface NuvioPlayerBridge {
         subPos: Int,
         stripSdh: Boolean,
         styledOverlay: Boolean,
+        outlineBlur: Int,
         customizeAss: Boolean,
         assScale: Double,
     )
@@ -96,11 +110,18 @@ interface NuvioPlayerBridge {
     fun getIsEnded(): Boolean
     fun getDurationMs(): Long
     fun getPositionMs(): Long
+    fun networkSpeedBytesPerSecond(): Long
     fun getBufferedMs(): Long
     fun getPlaybackSpeed(): Float
+    fun getVideoWidth(): Int
+    fun getVideoHeight(): Int
     fun getErrorMessage(): String
+    fun getMediaInfoJson(): String
+    fun setKeyboardShortcutsEnabled(enabled: Boolean)
+    fun setKeyboardShortcutHandler(handler: ((String) -> Unit)?)
     fun getProperty(name: String): String
     fun destroy()
+    fun releaseForExit()
 }
 
 fun interface SubtitleTextHandler {
@@ -121,6 +142,10 @@ object NuvioPlayerBridgeFactory {
     fun create(): NuvioPlayerBridge? = factoryRef?.createBridge()
 
     val isRegistered: Boolean get() = factoryRef != null
+
+    fun closeParkedPictureInPicture() {
+        factoryRef?.closeParkedPictureInPicture()
+    }
 }
 
 /**
@@ -129,4 +154,6 @@ object NuvioPlayerBridgeFactory {
  */
 interface NuvioPlayerBridgeCreator {
     fun createBridge(): NuvioPlayerBridge
+
+    fun closeParkedPictureInPicture()
 }

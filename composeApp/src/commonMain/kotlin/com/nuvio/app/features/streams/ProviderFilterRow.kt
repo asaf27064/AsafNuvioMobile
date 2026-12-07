@@ -8,12 +8,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,15 +24,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,15 +45,27 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nuvio.app.core.ui.NuvioBottomSheetActionRow
+import com.nuvio.app.core.ui.NuvioBottomSheetDivider
+import com.nuvio.app.core.ui.NuvioModalBottomSheet
+import com.nuvio.app.core.ui.dismissNuvioBottomSheet
+import com.nuvio.app.core.ui.nuvioSafeBottomPadding
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.nuvio.app.core.ui.backdropControlColor
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.collections_tab_all
+import nuvio.composeapp.generated.resources.streams_pin_source
+import nuvio.composeapp.generated.resources.streams_pinned_source
 import nuvio.composeapp.generated.resources.streams_refresh
-import kotlinx.coroutines.delay
+import nuvio.composeapp.generated.resources.streams_unpin_source
 import org.jetbrains.compose.resources.stringResource
+import com.nuvio.app.core.ui.glass.ambientLiquidGlass
 
 @Composable
 internal fun ProviderFilterRow(
@@ -62,15 +80,21 @@ internal fun ProviderFilterRow(
     refreshChip: @Composable (Boolean, () -> Unit) -> Unit = { isLoading, onClick ->
         RefreshChip(isLoading = isLoading, onClick = onClick)
     },
-    filterChip: @Composable (AddonStreamGroup?, Boolean, () -> Unit) -> Unit = { group, isSelected, onClick ->
-        FilterChip(
-            label = group?.addonName ?: stringResource(Res.string.collections_tab_all),
-            isSelected = isSelected,
-            onClick = onClick,
-        )
-    },
+    filterChip: (@Composable (AddonStreamGroup?, Boolean, () -> Unit) -> Unit)? = null,
 ) {
     val addonGroups = groups.filter { it.streams.isNotEmpty() || it.isLoading }
+    val pinnedSourceIds by rememberPinnedStreamSourceIds()
+    var pinSheetTarget by remember { mutableStateOf<PinTarget?>(null) }
+    val chip: @Composable (AddonStreamGroup?, Boolean, () -> Unit) -> Unit =
+        filterChip ?: { group, isSelected, onClick ->
+            FilterChip(
+                label = group?.displayName() ?: stringResource(Res.string.collections_tab_all),
+                isSelected = isSelected,
+                isPinned = group != null && group.soleSourcePin()?.key in pinnedSourceIds,
+                onClick = onClick,
+                onLongClick = group?.let { pinnedGroup -> { pinSheetTarget = pinnedGroup.soleSourcePin() } },
+            )
+        }
     LaunchedEffect(addonGroups, selectedFilter) {
         if (selectedFilter != null && addonGroups.none { it.addonId == selectedFilter }) {
             onFilterSelected(null)
@@ -88,9 +112,88 @@ internal fun ProviderFilterRow(
         if (onRefresh != null) {
             refreshChip(isRefreshing, onRefresh)
         }
-        filterChip(null, selectedFilter == null) { onFilterSelected(null) }
+        chip(null, selectedFilter == null) { onFilterSelected(null) }
         addonGroups.forEach { group ->
-            filterChip(group, selectedFilter == group.addonId) { onFilterSelected(group.addonId) }
+            chip(group, selectedFilter == group.addonId) { onFilterSelected(group.addonId) }
+        }
+    }
+
+    StreamSourcePinSheet(
+        target = pinSheetTarget,
+        onDismiss = { pinSheetTarget = null },
+    )
+}
+
+@Composable
+internal fun rememberPinnedStreamSourceIds(): State<List<String>> {
+    LaunchedEffect(Unit) { PinnedStreamSourcesRepository.ensureLoaded() }
+    return PinnedStreamSourcesRepository.pinnedSourceIds.collectAsStateWithLifecycle()
+}
+
+internal fun AddonStreamGroup.soleSourcePin(): PinTarget? {
+    if (addonId.startsWith("debrid:") || addonId == DOWNLOADED_ADDON_ID) return null
+    val playableStreams = streams.filterNot { it.isAddonDebridCandidate && it.isDirectDebridStream }
+    val sourceNames = playableStreams
+        .map { it.sourceName?.trim()?.takeIf(String::isNotEmpty) }
+        .distinct()
+    if (sourceNames.size > 1) return null
+    val sourceName = sourceNames.firstOrNull()
+    return PinTarget(
+        key = PinnedStreamSourcesRepository.sourceKeyFor(addonId = addonId, sourceName = sourceName),
+        label = sourceName ?: addonName,
+    )
+}
+
+internal data class PinTarget(val key: String, val label: String)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun StreamSourcePinSheet(
+    target: PinTarget?,
+    onDismiss: () -> Unit,
+) {
+    if (target == null) return
+
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val coroutineScope = rememberCoroutineScope()
+    val pinnedSourceIds by rememberPinnedStreamSourceIds()
+    val isPinned = target.key in pinnedSourceIds
+
+    NuvioModalBottomSheet(
+        onDismissRequest = {
+            coroutineScope.launch {
+                dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
+            }
+        },
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = nuvioSafeBottomPadding(16.dp)),
+        ) {
+            Text(
+                text = target.label,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            NuvioBottomSheetDivider()
+            NuvioBottomSheetActionRow(
+                icon = Icons.Rounded.PushPin,
+                title = stringResource(
+                    if (isPinned) Res.string.streams_unpin_source else Res.string.streams_pin_source,
+                ),
+                onClick = {
+                    PinnedStreamSourcesRepository.setPinned(target.key, !isPinned)
+                    coroutineScope.launch {
+                        dismissNuvioBottomSheet(sheetState = sheetState, onDismiss = onDismiss)
+                    }
+                },
+            )
         }
     }
 }
@@ -143,7 +246,9 @@ private fun FilterChip(
     contentDescription: String? = null,
     iconModifier: Modifier = Modifier,
     isSelected: Boolean,
+    isPinned: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -178,11 +283,19 @@ private fun FilterChip(
             }
             .height(36.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(containerColor)
-            .clickable(
+            .ambientLiquidGlass(
+                shape = RoundedCornerShape(16.dp),
+                tint = if (isSelected) containerColor else StreamGlassTint,
+                fallback = containerColor,
+                blurRadius = 14.dp,
+                refractionHeight = 8.dp,
+                staticFromBackdrop = true,
+            )
+            .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,
+                onLongClick = onLongClick,
             )
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
@@ -197,6 +310,14 @@ private fun FilterChip(
                     contentDescription = contentDescription,
                     tint = contentColor,
                     modifier = Modifier.size(20.dp).then(iconModifier),
+                )
+            }
+            if (isPinned) {
+                Icon(
+                    imageVector = Icons.Rounded.PushPin,
+                    contentDescription = stringResource(Res.string.streams_pinned_source),
+                    tint = contentColor,
+                    modifier = Modifier.size(14.dp),
                 )
             }
             if (label != null) {

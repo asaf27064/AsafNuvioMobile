@@ -182,6 +182,10 @@ internal fun normalizeMimeType(contentType: String?): String? {
 
         "application/vnd.ms-sstr+xml" -> MimeTypes.APPLICATION_SS
 
+        "video/mp2t",
+        "video/mpeg2-ts",
+        "video/x-mpegts" -> MimeTypes.VIDEO_MP2T
+
         "video/mp4",
         "application/mp4",
         "video/x-m4v" -> MimeTypes.VIDEO_MP4
@@ -295,29 +299,42 @@ internal fun probeMimeType(url: String, headers: Map<String, String>): String? {
     val methods = listOf("HEAD", "GET")
     methods.forEach { method ->
         runCatching {
-            val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                requestMethod = method
-                connectTimeout = 3_000
-                readTimeout = 3_000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Mozilla/5.0")
-                setRequestProperty("Accept", "*/*")
-                headers.forEach { (key, value) ->
-                    setRequestProperty(key, value)
-                }
-            }
-            try {
-                val responseCode = connection.responseCode
-                if (responseCode in 200..299) {
-                    val contentType = connection.contentType
-                    normalizeMimeType(contentType)
-                } else null
-            } finally {
-                connection.disconnect()
+            val request = okhttp3.Request.Builder()
+                .url(url)
+                .method(method, null)
+                .header("User-Agent", "Mozilla/5.0")
+                .header("Accept", "*/*")
+                .apply { headers.forEach { (key, value) -> header(key, value) } }
+                .build()
+            mimeProbeHttpClient.newCall(request).execute().use { response ->
+                if (response.code !in 200..299) return@use null
+                normalizeMimeType(response.header("Content-Type"))
+                    ?: if (method == "GET") response.body.byteStream().use { mimeTypeFromRemoteHeader(it.readHeaderBytes()) } else null
             }
         }.getOrNull()?.let { return it }
     }
     return null
+}
+
+private fun mimeTypeFromRemoteHeader(header: ByteArray): String? {
+    if (header.isEmpty()) return null
+    val text = header.decodeToString().trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+    return when {
+        text.startsWith("#EXTM3U", ignoreCase = true) -> MimeTypes.APPLICATION_M3U8
+        text.contains("<MPD", ignoreCase = true) -> MimeTypes.APPLICATION_MPD
+        text.contains("<SmoothStreamingMedia", ignoreCase = true) -> MimeTypes.APPLICATION_SS
+        header[0] == MPEG_TS_SYNC_BYTE -> MimeTypes.VIDEO_MP2T
+        else -> mimeTypeFromHeader(header)
+    }
+}
+
+private val mimeProbeHttpClient by lazy {
+    com.nuvio.app.core.network.SharedOkHttpClient.base.newBuilder()
+        .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
 }
 
 private const val MIME_VIDEO_QUICK_TIME = "video/quicktime"

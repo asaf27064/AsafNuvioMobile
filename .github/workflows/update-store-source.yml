@@ -4,12 +4,6 @@ on:
   release:
     types:
       - published
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: Release tag to add to the sideload sources
-        required: true
-        type: string
   workflow_call:
     inputs:
       tag:
@@ -18,6 +12,10 @@ on:
       version:
         required: true
         type: string
+      prerelease:
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -28,13 +26,14 @@ concurrency:
 
 jobs:
   update:
-    name: Update sideload sources
+    name: Update ${{ (inputs.prerelease || github.event.release.prerelease) && 'store-beta.json' || 'store.json' }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
-      RELEASE_VERSION: ${{ inputs.version || inputs.tag || github.event.release.tag_name }}
+      RELEASE_VERSION: ${{ inputs.version || github.event.release.tag_name }}
       RELEASE_BRANCH: ${{ github.event.repository.default_branch }}
+      SOURCE_FILE: ${{ (inputs.prerelease || github.event.release.prerelease) && 'store-beta.json' || 'store.json' }}
 
     steps:
       - name: Check out default branch
@@ -81,7 +80,7 @@ jobs:
             exit 1
           fi
 
-      - name: Update sideload sources
+      - name: Update sideload source
         run: |
           release_json="${RUNNER_TEMP}/release.json"
           release_notes="${RUNNER_TEMP}/release-notes.md"
@@ -95,29 +94,27 @@ jobs:
           fi
 
           jq -rj '.body // ""' "${release_json}" > "${release_notes}"
-          sources=(store-beta.json)
-          if [[ "$(jq -r '.prerelease' "${release_json}")" != "true" ]]; then
-            sources=(store.json store-beta.json)
-          fi
-          for source in "${sources[@]}"; do
-            python3 scripts/update-store-source.py \
-              --source "${source}" \
-              --ipa "source-assets/${ipa_name}" \
-              --release-notes "${release_notes}" \
-              --release-version "${RELEASE_VERSION%-beta}" \
-              --release-date "${release_date}" \
-              --download-url "${download_url}"
-          done
+          python3 scripts/update-store-source.py \
+            --source "${SOURCE_FILE}" \
+            --ipa "source-assets/${ipa_name}" \
+            --release-notes "${release_notes}" \
+            --release-version "${RELEASE_VERSION%-beta}" \
+            --release-date "${release_date}" \
+            --download-url "${download_url}"
 
-      - name: Commit sideload sources
+      - name: Commit sideload source
         run: |
-          if [[ -z "$(git status --porcelain -- store.json store-beta.json)" ]]; then
-            echo "Sideload sources are already current for ${RELEASE_VERSION}."
+          if [[ -z "$(git status --porcelain -- "${SOURCE_FILE}")" ]]; then
+            echo "${SOURCE_FILE} is already current for ${RELEASE_VERSION}."
             exit 0
           fi
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add store.json store-beta.json
-          git commit -m "chore(store): publish ${RELEASE_VERSION}"
+          git add "${SOURCE_FILE}"
+          if [[ "${SOURCE_FILE}" == "store-beta.json" ]]; then
+            git commit -m "chore(store-beta): publish ${RELEASE_VERSION}"
+          else
+            git commit -m "chore(store): publish ${RELEASE_VERSION}"
+          fi
           git push origin "HEAD:${RELEASE_BRANCH}"

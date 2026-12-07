@@ -1,8 +1,37 @@
 package com.nuvio.app.features.settings
 
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.People
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nuvio.app.AppLoadingProfileAvatar
+import com.nuvio.app.core.ui.accentBrush
+import com.nuvio.app.core.ui.nuvio
+import com.nuvio.app.core.ui.themePalette
+import com.nuvio.app.features.profiles.ProfileRepository
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.runtime.Composable
 import nuvio.composeapp.generated.resources.*
@@ -16,6 +45,12 @@ internal fun LazyListScope.settingsRootContent(
     onWatchPartyClick: (() -> Unit)? = null,
     category: SettingsCategory? = null,
 ) {
+    // Fork: profile card at the top replaces upstream's "Switch profile" row.
+    if (onSwitchProfileClick != null && (category == null || category == SettingsCategory.You)) {
+        item(key = "profile_card") {
+            SettingsProfileCard(isTablet = isTablet, onClick = onSwitchProfileClick)
+        }
+    }
     SettingsCategory.entries.filter { category == null || it == category }.forEach { group ->
         item(key = group.name) {
             SettingsGroup(isTablet = isTablet) {
@@ -27,16 +62,6 @@ internal fun LazyListScope.settingsRootContent(
                             isTablet = isTablet,
                             onPageClick = onPageClick,
                         )
-                        if (onSwitchProfileClick != null) {
-                            SettingsGroupDivider(isTablet = isTablet)
-                            SettingsNavigationRow(
-                                title = stringResource(Res.string.compose_settings_root_switch_profile_title),
-                                description = stringResource(Res.string.compose_settings_root_switch_profile_description),
-                                icon = Icons.Default.People,
-                                isTablet = isTablet,
-                                onClick = onSwitchProfileClick,
-                            )
-                        }
                         if (onWatchPartyClick != null) {
                             SettingsGroupDivider(isTablet = isTablet)
                             SettingsNavigationRow(
@@ -82,6 +107,13 @@ internal fun LazyListScope.settingsRootContent(
                         SettingsPageRow(
                             page = SettingsPage.Playback,
                             description = Res.string.settings_playback_subtitle,
+                            isTablet = isTablet,
+                            onPageClick = onPageClick,
+                        )
+                        SettingsGroupDivider(isTablet = isTablet)
+                        SettingsPageRow(
+                            page = SettingsPage.Downloads,
+                            description = Res.string.compose_settings_root_downloads_description,
                             isTablet = isTablet,
                             onPageClick = onPageClick,
                         )
@@ -144,4 +176,69 @@ private fun SettingsPageRow(
         isTablet = isTablet,
         onClick = { onPageClick(page) },
     )
+}
+
+@Composable
+private fun SettingsProfileCard(
+    isTablet: Boolean,
+    onClick: () -> Unit,
+) {
+    val tokens = MaterialTheme.nuvio
+    val profileState by ProfileRepository.state.collectAsStateWithLifecycle()
+    val profile = profileState.activeProfile
+    val avatarSize = if (isTablet) 84.dp else 72.dp
+    SettingsGroup(
+        isTablet = isTablet,
+        modifier = Modifier.padding(top = if (isTablet) 12.dp else 8.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = if (isTablet) 20.dp else 16.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(avatarSize)
+                    .border(2.5.dp, MaterialTheme.themePalette.accentBrush(), CircleShape)
+                    .padding(4.dp),
+            ) {
+                if (profile != null) {
+                    AppLoadingProfileAvatar(profile = profile, modifier = Modifier.fillMaxSize())
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.People,
+                        contentDescription = null,
+                        tint = tokens.colors.accent,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = profile?.name?.takeIf { it.isNotBlank() }
+                        ?: stringResource(Res.string.compose_settings_root_profile_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = tokens.colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = stringResource(Res.string.compose_settings_root_profile_description),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tokens.colors.textMuted,
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = tokens.colors.textMuted,
+                modifier = Modifier.padding(start = 8.dp),
+            )
+        }
+    }
 }

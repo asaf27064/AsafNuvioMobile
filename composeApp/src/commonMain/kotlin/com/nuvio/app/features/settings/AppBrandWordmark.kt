@@ -1,5 +1,7 @@
 package com.nuvio.app.features.settings
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,21 +34,28 @@ internal fun AppBrandWordmark(
 ) {
     val resource = rememberAppBrandWordmarkResource(icon)
     val environment = rememberResourceEnvironment()
-    val bitmap by produceState(AppBrandWordmarkCache[resource], resource, environment) {
-        value = AppBrandWordmarkCache.load(resource, environment)
-    }
-    val loaded = bitmap
-    val painter = if (loaded != null) {
-        remember(loaded) { BitmapPainter(loaded) }
-    } else {
-        painterResource(resource)
-    }
-    Image(
-        painter = painter,
-        contentDescription = contentDescription,
+
+    Crossfade(
+        targetState = resource,
+        animationSpec = tween(durationMillis = 350),
+        label = "AppBrandWordmarkCrossfade",
         modifier = modifier,
-        contentScale = ContentScale.Fit,
-    )
+    ) { targetResource ->
+        val bitmap by produceState(AppBrandWordmarkCache[targetResource], targetResource, environment) {
+            if (value == null) value = AppBrandWordmarkCache.load(targetResource, environment)
+        }
+        val loaded = bitmap
+        val painter = if (loaded != null) {
+            remember(loaded) { BitmapPainter(loaded) }
+        } else {
+            painterResource(targetResource)
+        }
+        Image(
+            painter = painter,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Fit,
+        )
+    }
 }
 
 @Composable

@@ -559,6 +559,12 @@
 					SystemConfiguration,
 					"-lz",
 					"-lc++",
+					"-framework",
+					Security,
+					"-framework",
+					LocalAuthentication,
+					"-framework",
+					CoreFoundation,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = il.asafnuvio.mobile;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -604,6 +610,12 @@
 					SystemConfiguration,
 					"-lz",
 					"-lc++",
+					"-framework",
+					Security,
+					"-framework",
+					LocalAuthentication,
+					"-framework",
+					CoreFoundation,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = il.asafnuvio.mobile;
 				SWIFT_EMIT_LOC_STRINGS = YES;

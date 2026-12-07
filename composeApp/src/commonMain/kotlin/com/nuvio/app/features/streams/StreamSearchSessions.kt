@@ -1,6 +1,7 @@
 package com.nuvio.app.features.streams
 
 import co.touchlab.kermit.Logger
+import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.features.addons.buildAddonResourceUrl
 import com.nuvio.app.features.addons.fetchAddonResponseText
 import com.nuvio.app.features.debrid.LocalDebridAvailabilityService
@@ -246,6 +247,10 @@ private fun CoroutineScope.launchStreamSearchTasks(
                 id = targets.videoId,
             )
             log.d { "Fetching streams from: $url" }
+            InAppLogger.info(
+                "Streams/AddonFetch",
+                "Fetching streams addon=${addon.addonName} addonId=${addon.addonId} url=${InAppLogger.redactUrl(url)}",
+            )
             val group = runCatchingUnlessCancelled {
                 val payload = fetchAddonResponseText(url = url, forceRefresh = forceRefresh)
                 StreamParser.parse(
@@ -257,10 +262,12 @@ private fun CoroutineScope.launchStreamSearchTasks(
             }.fold(
                 onSuccess = { streams ->
                     log.d { "Got ${streams.size} streams from ${addon.addonName}" }
+                    InAppLogger.info("Streams/AddonFetch", "Loaded streams addon=${addon.addonName} count=${streams.size}")
                     AddonStreamGroup(addon.addonName, addon.addonId, streams, isLoading = false)
                 },
                 onFailure = { error ->
                     log.w(error) { "Failed to fetch streams from ${addon.addonName}" }
+                    InAppLogger.warn("Streams/AddonFetch", "Failed addon=${addon.addonName} error=${InAppLogger.throwableSummary(error)}")
                     AddonStreamGroup(addon.addonName, addon.addonId, emptyList(), isLoading = false, error = error.message)
                 },
             )
@@ -280,6 +287,10 @@ private fun CoroutineScope.launchStreamSearchTasks(
     targets.pluginProviderGroups.forEach { providerGroup ->
         providerGroup.scrapers.forEach { scraper ->
             launch {
+                InAppLogger.info(
+                    "Streams/PluginFetch",
+                    "Executing scraper=${scraper.name} provider=${providerGroup.addonName} type=${targets.type} id=${targets.videoId} season=${targets.season ?: -1} episode=${targets.episode ?: -1}",
+                )
                 val completion = PluginRepository.executeScraper(
                     scraper = scraper,
                     tmdbId = pluginContentId(
@@ -292,6 +303,7 @@ private fun CoroutineScope.launchStreamSearchTasks(
                     episode = targets.episode,
                 ).fold(
                     onSuccess = { results ->
+                        InAppLogger.info("Streams/PluginFetch", "Scraper loaded scraper=${scraper.name} provider=${providerGroup.addonName} count=${results.size}")
                         StreamLoadCompletion.PluginScraper(
                             addonId = providerGroup.addonId,
                             streams = results.map { result ->
@@ -307,6 +319,7 @@ private fun CoroutineScope.launchStreamSearchTasks(
                     },
                     onFailure = { error ->
                         log.w(error) { "Plugin scraper failed: ${scraper.name}" }
+                        InAppLogger.warn("Streams/PluginFetch", "Scraper failed scraper=${scraper.name} provider=${providerGroup.addonName} error=${InAppLogger.throwableSummary(error)}")
                         StreamLoadCompletion.PluginScraper(
                             addonId = providerGroup.addonId,
                             streams = emptyList(),

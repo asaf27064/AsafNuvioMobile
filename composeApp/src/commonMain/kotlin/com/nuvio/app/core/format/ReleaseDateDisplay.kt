@@ -44,6 +44,20 @@ internal fun calendarDateSkeleton(includeYear: Boolean, abbreviatedMonth: Boolea
     (if (abbreviatedMonth) "dMMM" else "dMMMM") + if (includeYear) "y" else ""
 
 /**
+ * Fork: picks the stored release info, then the hydrated one, then [fallback], and formats it.
+ * Used by Library and Profile Insight cards.
+ */
+internal fun resolveReleaseInfoForDisplay(
+    stored: String?,
+    hydrated: String?,
+    fallback: String,
+): String = formatReleaseDateForDisplay(
+    stored?.trim()?.takeIf { it.isNotBlank() }
+        ?: hydrated?.trim()?.takeIf { it.isNotBlank() }
+        ?: fallback,
+)
+
+/**
  * Parses a release/air string (ISO date, year-only, or timestamp prefix) for compact UI (e.g. year chips).
  */
 fun extractReleaseYearForDisplay(raw: String): Int? {

@@ -7,6 +7,7 @@ import androidx.compose.ui.window.ComposeUIViewController
 import com.nuvio.app.core.ui.LocalFold
 import com.nuvio.app.core.ui.LocalVerticalBarPadding
 import com.nuvio.app.core.ui.NativeProfileSwitcherController
+import com.nuvio.app.features.profiles.ProfileBiometricAuth
 import com.nuvio.app.features.autosync.AutoSyncPreferencesIos
 import com.nuvio.app.navigation.AppRoute
 import platform.UIKit.UIColor
@@ -59,12 +60,16 @@ fun ScreenViewController(
     onReplace: (AppRoute) -> Unit,
     onActivate: (String) -> Unit,
     appGateController: AppGateController,
+    useNativeTabBar: Boolean = false,
+    useTabletFloatingTabBar: Boolean = false,
     verticalBar: VerticalBar,
     hinge: Hinge,
 ): UIViewController = nuvioComposeViewController(verticalBar, hinge) {
     App(
         initialRoute = route,
         useNativeNavigation = true,
+        useNativeTabBar = useNativeTabBar,
+        useTabletFloatingTabBar = useTabletFloatingTabBar,
         ownsAppRuntime = false,
         bypassAppGate = true,
         onNavigate = onNavigate,
@@ -103,6 +108,7 @@ fun AppGateViewController(
         }
     },
 ).apply {
+    ProfileBiometricAuth.initialize(this)
     view.backgroundColor = UIColor.clearColor
 }
 
@@ -122,6 +128,7 @@ private fun nuvioComposeViewController(
             )
         },
     ).apply {
+        ProfileBiometricAuth.initialize(this)
         view.backgroundColor = nuvioBackgroundColor
     }
 }

@@ -74,7 +74,7 @@ internal fun SubtitleAppearanceControls(
             }
         }
         SubtitleValueControl(
-            stringResource(Res.string.compose_player_font_size), style.fontSizeSp, subtitleFontSizeRangeSp, 2,
+            stringResource(Res.string.compose_player_font_size), style.fontSizeSp, subtitleFontSizeRangeSp, 1,
             display = stringResource(Res.string.compose_player_font_size_value, style.fontSizeSp),
         ) { onStyleChanged(style.copy(fontSizeSp = it)) }
         SubtitleToggleControl(stringResource(Res.string.compose_player_bold), style.bold) {
@@ -98,6 +98,11 @@ internal fun SubtitleAppearanceControls(
             stringResource(Res.string.subtitle_background_roundness), style.appearance.backgroundRadius, 0..24, 2,
             enabled = backgroundOpacity > 0,
         ) { onStyleChanged(style.copy(appearance = style.appearance.copy(backgroundRadius = it))) }
+        if (backgroundOpacity > 0) {
+            SubtitleToggleControl(stringResource(Res.string.subtitle_background_per_line), style.appearance.backgroundPerLine) {
+                onStyleChanged(style.copy(appearance = style.appearance.copy(backgroundPerLine = it)))
+            }
+        }
         SubtitleToggleControl(stringResource(Res.string.compose_player_outline), style.outlineEnabled) {
             onStyleChanged(style.copy(outlineEnabled = it))
         }
@@ -108,6 +113,12 @@ internal fun SubtitleAppearanceControls(
             SubtitleValueControl(
                 stringResource(Res.string.subtitle_outline_width), style.outlineWidth, subtitleOutlineWidthRange, 1,
             ) { onStyleChanged(style.copy(outlineWidth = it)) }
+            SubtitleValueControl(
+                stringResource(Res.string.subtitle_outline_blur),
+                style.appearance.outlineBlur,
+                SUBTITLE_OUTLINE_BLUR_MIN..SUBTITLE_OUTLINE_BLUR_MAX,
+                1,
+            ) { onStyleChanged(style.copy(appearance = style.appearance.copy(outlineBlur = it))) }
         }
         SubtitleToggleControl(stringResource(Res.string.subtitle_shadow), style.appearance.shadowEnabled) {
             onStyleChanged(style.copy(appearance = style.appearance.copy(shadowEnabled = it)))

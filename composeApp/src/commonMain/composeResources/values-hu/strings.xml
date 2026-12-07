@@ -2092,6 +2092,9 @@
     <string name="unit_bytes_kb">KB</string>
     <string name="unit_bytes_mb">MB</string>
     <string name="unit_bytes_gb">GB</string>
+    <string name="settings_account_sync_backend">Szinkronizációs háttérrendszer</string>
+    <string name="debug_backend_switch_confirm_title">Háttérrendszer váltása?</string>
+    <string name="debug_backend_switch_confirm_message">Átváltasz a következőre: %1$s, és kijelentkezel? A kiválasztott háttérrendszeren újra bejelentkezhetsz.</string>
     <!-- PlayerControls a11y -->
     <string name="player_action_submit_intro">Időbélyegek beküldése</string>
     <string name="player_action_video_settings">Videóbeállítások</string>

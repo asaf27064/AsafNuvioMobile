@@ -10,6 +10,7 @@ import kotlin.test.assertTrue
 
 class StreamAutoPlaySelectorTest {
 
+
     @Test
     fun `allowed addons can include built-in Usenet like an addon`() {
         val usenet = StreamItem(

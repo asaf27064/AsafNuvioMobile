@@ -2,7 +2,6 @@ package com.nuvio.app.features.simkl
 
 import co.touchlab.kermit.Logger
 import com.nuvio.app.features.profiles.ProfileRepository
-import com.nuvio.app.features.tracking.TrackingMediaReference
 import com.nuvio.app.features.tracking.TrackingProfileStore
 import com.nuvio.app.features.tracking.TrackingProviderId
 import com.nuvio.app.features.tracking.TrackingProviderRegistry
@@ -61,6 +60,7 @@ object SimklSyncRepository : TrackingProfileStore {
                     .onFailure { error -> log.w { "Failed to parse Simkl sync snapshot: ${error.message}" } }
                     .getOrNull()
             }
+            ?.withoutLocalPlaceholders()
             ?: SimklSyncSnapshot()
         _state.value = SimklSyncUiState(snapshot = snapshot, hasLoaded = true)
         SimklWatchDiagnostics.logSnapshot(stage = "cache-load", snapshot = snapshot)
@@ -212,6 +212,7 @@ object SimklSyncRepository : TrackingProfileStore {
             if (generation == profileGeneration && profileId == ProfileRepository.activeProfileId) {
                 _state.value = current.copy(snapshot = snapshot)
                 SimklWatchDiagnostics.logSnapshot(stage = "scrobble-commit", snapshot = snapshot)
+                refreshIfHoldingLocalEntries(snapshot)
             }
         }
     }
@@ -234,26 +235,17 @@ object SimklSyncRepository : TrackingProfileStore {
             if (generation == profileGeneration && profileId == ProfileRepository.activeProfileId) {
                 _state.value = current.copy(snapshot = snapshot)
                 SimklWatchDiagnostics.logSnapshot(stage = "mutation-commit", snapshot = snapshot)
+                refreshIfHoldingLocalEntries(snapshot)
             }
         }
     }
 
-    internal suspend fun commitRating(media: TrackingMediaReference, rating: Int?) {
-        ensureLoaded()
-        val generation = profileGeneration
-        val profileId = ProfileRepository.activeProfileId
-        val ratedAt = SimklPlatformClock.nowEpochMs().epochMsToUtcIso()
-        val committed = snapshotMutex.withLock {
-            if (generation != profileGeneration || profileId != ProfileRepository.activeProfileId) {
-                return@withLock true
-            }
-            val current = _state.value
-            val snapshot = current.snapshot.withRating(media, rating, ratedAt) ?: return@withLock false
-            SimklSyncStorage.savePayload(json.encodeToString(snapshot))
-            _state.value = current.copy(snapshot = snapshot)
-            true
-        }
-        if (!committed) refreshAsync(TrackingRefreshIntent.INVALIDATED, SimklRefreshOrigin.MUTATION)
+    private fun refreshIfHoldingLocalEntries(snapshot: SimklSyncSnapshot) {
+        if (snapshot.entries.none(SimklLibraryEntry::isLocalPlaceholder)) return
+        refreshAsync(
+            intent = TrackingRefreshIntent.INVALIDATED,
+            origin = SimklRefreshOrigin.MUTATION,
+        )
     }
 
     override fun onProfileChanged() {

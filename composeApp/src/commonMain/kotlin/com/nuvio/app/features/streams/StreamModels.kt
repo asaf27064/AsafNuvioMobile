@@ -5,6 +5,8 @@ import com.nuvio.app.features.servers.ServerPlaybackTarget
 import com.nuvio.app.features.usenet.UsenetRepository
 import kotlinx.serialization.Serializable
 
+const val DOWNLOADED_ADDON_ID = "downloaded"
+
 @Serializable
 data class StreamSubtitle(
     val url: String,
@@ -333,6 +335,12 @@ data class AddonStreamGroup(
     val error: String? = null,
 )
 
+val StreamItem.isLocalDownload: Boolean
+    get() = addonId == DOWNLOADED_ADDON_ID
+
+val AddonStreamGroup.isLocalDownload: Boolean
+    get() = addonId == DOWNLOADED_ADDON_ID
+
 enum class StreamsEmptyStateReason {
     NoAddonsInstalled,
     NoCompatibleAddons,
@@ -353,6 +361,7 @@ data class StreamsUiState(
     val isDirectAutoPlayFlow: Boolean = false,
     val showDirectAutoPlayOverlay: Boolean = false,
     val overlayMessage: String? = null,
+    val smartAutoPlaySearch: SmartAutoPlaySearch? = null,
 ) {
     val filteredGroups: List<AddonStreamGroup>
         get() = if (selectedFilter == null) groups
@@ -364,3 +373,9 @@ data class StreamsUiState(
     val hasAnyStreams: Boolean
         get() = groups.any { it.streams.isNotEmpty() }
 }
+
+data class SmartAutoPlaySearch(
+    val loadedSources: Int,
+    val totalSources: Int,
+    val candidateSummary: String?,
+)

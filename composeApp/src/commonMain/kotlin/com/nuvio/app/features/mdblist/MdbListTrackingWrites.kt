@@ -1,5 +1,6 @@
 package com.nuvio.app.features.mdblist
 
+import com.nuvio.app.features.tracking.TrackingAnimeIdMapper
 import com.nuvio.app.features.tracking.TrackingHistoryItem
 import com.nuvio.app.features.tracking.TrackingHistoryWriter
 import com.nuvio.app.features.tracking.TrackingMediaReference
@@ -29,8 +30,11 @@ class MdbListTrackingWrites(
     override suspend fun scrobble(profileId: Int, action: TrackingScrobbleAction, event: TrackingScrobbleEvent) =
         scope(profileId).let { scope -> scrobble.scrobble(scope, action, event.copy(media = event.media.inMdbListNumbering())) }
 
-    private suspend fun TrackingMediaReference.inMdbListNumbering() =
-        episodeMappings.toMdbListNumbering(this, sync.currentProjection())
+    private suspend fun TrackingMediaReference.inMdbListNumbering(): TrackingMediaReference {
+        val imdb = TrackingAnimeIdMapper.toImdbReference(this)
+        if (imdb != this) return imdb
+        return episodeMappings.toMdbListNumbering(this, sync.currentProjection())
+    }
 
     private fun scope(profileId: Int): MdbListAuthScope = sync.currentScope().also {
         if (it.profileId != profileId) throw CancellationException("MDBList profile changed")
