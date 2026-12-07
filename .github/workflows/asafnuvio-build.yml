@@ -92,6 +92,12 @@ jobs:
             mkdir -p "composeApp/src/full/jniLibs/${abi}"
             cp "${RUNNER_TEMP}/jniLibs/${abi}/libtdjson.so" "composeApp/src/full/jniLibs/${abi}/"
           done
+      # Enhanced builds a small Rust library for Android (androidApp/native, the buildRust task): its targets and cargo-ndk.
+      - name: Set up Rust
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+          cargo install cargo-ndk --locked
+
       - name: Build
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
