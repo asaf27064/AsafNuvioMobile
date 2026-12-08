@@ -236,6 +236,7 @@ jobs:
             ipa=$(ls out/ios/*.ipa | head -1); cp "$ipa" out/AsafNuvio.ipa
             files+=(out/ios/*.ipa out/AsafNuvio.ipa)
           else echo "No iPhone file in this build."; fi
+          # The in-app update screen shows these notes: Hebrew only (credits live in the repo and the About screen).
           gh release create "v${name}" "${files[@]}" --repo "${GITHUB_REPOSITORY}" \
             --title "AsafNuvio ${name}" --latest \
-            --notes "AsafNuvio ${name} for phones and iPhone, based on Nuvio ${{ needs.version.outputs.base }} (NuvioMedia/NuvioMobile). The iPhone file is unsigned: install it with FlareStore or Sideloadly (steps on the site's apps page)."
+            --notes "גרסה חדשה של האפליקציה."
