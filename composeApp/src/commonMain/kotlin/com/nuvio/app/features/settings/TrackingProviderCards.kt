@@ -304,9 +304,11 @@ private fun TraktProviderCard(
             uiState.mode == TraktConnectionMode.CONNECTED
         },
         errorMessage = uiState.errorMessage,
+        // Trakt's Production apps take no custom-scheme redirect (nuvio://), so every Trakt sign-in is the
+        // on-screen code, the way the TV signs in.
         onConnectRequested = {
-            TraktAuthRepository.setAuthenticationMethod(TraktAuthenticationMethod.BROWSER_REDIRECT)
-            TraktAuthRepository.onConnectRequested()
+            onConnectWithCodeRequested()
+            null
         },
         onConnectWithCodeRequested = onConnectWithCodeRequested,
         onResumeAuthorization = {
