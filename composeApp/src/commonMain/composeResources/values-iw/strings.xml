@@ -2605,4 +2605,7 @@ Therefore, duplicate the values-he directory as values-iw. Keep both directories
     <string name="subtitle_reset_appearance">איפוס מראה</string>
     <string name="player_android_libmpv_output_gpu_next_desc">רנדרר libmpv מודרני עם עיבוד באיכות גבוהה יותר.</string>
     <string name="player_android_libmpv_output_gpu_desc">רנדרר תאימות למכשירים עם בעיות ב-GPU next.</string>
+    <string name="settings_tracking_privacy_section">פרטיות</string>
+    <string name="settings_playback_private_viewing">צפייה פרטית</string>
+    <string name="settings_playback_private_viewing_description">לא לשמור התקדמות צפייה, את שורת המשך הצפייה או סימון כנצפה, ולא לשלוח את הצפייה לשירותי המעקב המחוברים.</string>
 </resources>
