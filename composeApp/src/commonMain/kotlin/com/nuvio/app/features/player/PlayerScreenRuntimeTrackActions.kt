@@ -109,7 +109,8 @@ internal fun PlayerScreenRuntime.restorePersistedTrackPreferenceIfNeeded(): Bool
 
     restorePersistedAudioPreference(preference)
 
-    when (preference.subtitleType) {
+    // A Telegram source keeps the remembered audio, not a remembered subtitle (see isTelegramPlay).
+    if (!isTelegramPlay) when (preference.subtitleType) {
         PersistedSubtitleSelectionType.DISABLED -> {
             playerController?.selectSubtitleTrack(-1)
             selectedSubtitleIndex = -1
@@ -200,10 +201,23 @@ internal fun PlayerScreenRuntime.refreshTracks() {
     applyPendingEngineSwitchTrackPreference()
 }
 
+/**
+ * AsafNuvio: a Telegram source (our built-in Telegram, or the site's Telegram rows: both carry this videoHash, the site's
+ * src/tele.ts TELE_HASH_MARK) starts with no subtitle chosen for it (Asaf, 2026-12-08: "אם אני לוחץ על מקור טלגרם זה
+ * בוחר כתוביות למה?"). Hebrew Telegram uploads mostly have the Hebrew burned in, so a chosen subtitle stood on top of
+ * it. The subtitle list stays there to pick from by hand. As on AsafNuvio TV.
+ */
+internal val PlayerScreenRuntime.isTelegramPlay: Boolean
+    get() = activeStream?.behaviorHints?.videoHash == "asafnuvio-telegram"
+
 private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTracks(
     preferredAudioTargets: List<String>,
 ) {
     if (isUserExplicitSubtitleSelection) return
+    if (isTelegramPlay) {
+        preferredSubtitleSelectionApplied = true
+        return
+    }
 
     val preferredSubtitleLanguage = normalizeLanguageCode(
         playerSettingsUiState.preferredSubtitleLanguage,

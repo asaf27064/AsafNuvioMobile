@@ -69,6 +69,26 @@ jobs:
             echo "NUVIO_RELEASE_STORE_PASSWORD=${RELEASE_STORE_PASSWORD}"
           } >> local.properties
           sed -i -E "s/^CURRENT_PROJECT_VERSION=.*/CURRENT_PROJECT_VERSION=${{ needs.version.outputs.code }}/" iosApp/Configuration/Version.xcconfig
+      # The tracking services and metadata keys (Asaf, 2026-12-08: Trakt said "missing TRAKT_CLIENT_ID" on the TV).
+      # Each is a free developer app of Asaf's own on that service, kept as a repository secret; never another app's
+      # keys. A missing one leaves that service off; the log names which are set, never a value.
+      - name: Service keys (names only in the log)
+        env:
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+          TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
+          SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
+          SIMKL_APP_NAME: ${{ secrets.SIMKL_APP_NAME }}
+          MDBLIST_CLIENT_ID: ${{ secrets.MDBLIST_CLIENT_ID }}
+          WETRAKR_CLIENT_ID: ${{ secrets.WETRAKR_CLIENT_ID }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          TVDB_API_KEY: ${{ secrets.TVDB_API_KEY }}
+        run: |
+          set -euo pipefail
+          echo "" >> local.properties
+          for k in TRAKT_CLIENT_ID TRAKT_CLIENT_SECRET SIMKL_CLIENT_ID SIMKL_APP_NAME MDBLIST_CLIENT_ID WETRAKR_CLIENT_ID TMDB_API_KEY TVDB_API_KEY; do
+            v=$(printf '%s' "${!k}" | tr -d '[:space:]')
+            if [ -n "$v" ]; then echo "$k=$v" >> local.properties; echo "$k: set"; else echo "$k: not set"; fi
+          done
       - name: Telegram keys (their shape only, never their values)
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
@@ -155,6 +175,26 @@ jobs:
             echo "kotlin.native.disableCompilerDaemon=true"
             echo "nuvio.ios.releaseDisablePhases=DevirtualizationAnalysis,Devirtualization,RemoveRedundantCallsToStaticInitializersPhase,EscapeAnalysis,DCEPhase"
           } >> gradle.properties
+      # The tracking services and metadata keys (Asaf, 2026-12-08: Trakt said "missing TRAKT_CLIENT_ID" on the TV).
+      # Each is a free developer app of Asaf's own on that service, kept as a repository secret; never another app's
+      # keys. A missing one leaves that service off; the log names which are set, never a value.
+      - name: Service keys (names only in the log)
+        env:
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+          TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
+          SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
+          SIMKL_APP_NAME: ${{ secrets.SIMKL_APP_NAME }}
+          MDBLIST_CLIENT_ID: ${{ secrets.MDBLIST_CLIENT_ID }}
+          WETRAKR_CLIENT_ID: ${{ secrets.WETRAKR_CLIENT_ID }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          TVDB_API_KEY: ${{ secrets.TVDB_API_KEY }}
+        run: |
+          set -euo pipefail
+          echo "" >> local.properties
+          for k in TRAKT_CLIENT_ID TRAKT_CLIENT_SECRET SIMKL_CLIENT_ID SIMKL_APP_NAME MDBLIST_CLIENT_ID WETRAKR_CLIENT_ID TMDB_API_KEY TVDB_API_KEY; do
+            v=$(printf '%s' "${!k}" | tr -d '[:space:]')
+            if [ -n "$v" ]; then echo "$k=$v" >> local.properties; echo "$k: set"; else echo "$k: not set"; fi
+          done
       - name: iOS dependencies
         run: ./scripts/prepare-ios-dependencies.sh
       - name: Kotlin for iPhone (shared code and TDLib, before Xcode)

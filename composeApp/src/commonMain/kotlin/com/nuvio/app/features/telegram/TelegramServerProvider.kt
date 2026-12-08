@@ -49,13 +49,14 @@ class TelegramServerProvider : ServerProvider {
 
     /** Per chat, the videos read so far, newest first, and where TDLib's search goes on from. */
     private class ChatList(val items: MutableList<Item> = mutableListOf(), var fromVideo: Long = 0, var fromDoc: Long = 0,
-                           var videoDone: Boolean = false, var docDone: Boolean = false, val at: Long = now())
+                           var videoDone: Boolean = false, var docDone: Boolean = false, val at: Long = now(),
+                           var live: TgLive.LiveChat? = null)
 
     private val lock = SynchronizedObject()
     private val lists = mutableMapOf<Long, ChatList>()
 
     private suspend fun ready() {
-        if (!TdClient.ensureReady()) throw ServerException(ServerFailure.AUTH_REQUIRED, "Telegram is not signed in")
+        if (!TdClient.ensureReady(20_000)) throw ServerException(ServerFailure.AUTH_REQUIRED, "Telegram is not signed in")
     }
 
     override suspend fun libraries(session: ServerSession): List<ServerLibrary> {
@@ -87,9 +88,22 @@ class TelegramServerProvider : ServerProvider {
             val known = lists[chatId]
             if (known == null || (start == 0 && now() - known.at > REFRESH_MS)) ChatList().also { lists[chatId] = it } else known
         }
-        while (list.items.size < start + limit && !(list.videoDone && list.docDone)) more(chatId, list)
-        val page = list.items.drop(start).take(limit).map { title(session, it) }
-        return ServerPage(page, if (list.videoDone && list.docDone) list.items.size else null)
+        // A channel's broadcast stands first in its own row (D Av, 2026-12-08: the sports channels he switched on in
+        // the Home layout never showed on Home: they broadcast and post few videos, so their rows were empty and
+        // Home hides an empty row). Asked again at the row's first page; later pages keep the same count.
+        if (start == 0) list.live = runCatching { TgLive.liveChat(chatId) }.getOrNull()
+        val shift = if (list.live != null) 1 else 0
+        val from = (start - shift).coerceAtLeast(0)
+        val want = if (start == 0) limit - shift else limit
+        while (list.items.size < from + want && !(list.videoDone && list.docDone)) more(chatId, list)
+        val page = list.items.drop(from).take(want).map { title(session, it) }
+        val head = if (start == 0) listOfNotNull(list.live?.let { liveTitle(session, it) }) else emptyList()
+        // A channel with no broadcast now and no videos still shows on Home, as one tile that says so: Home drops an
+        // empty row, and the viewer saw the channel switched on in the layout and nowhere else.
+        if (start == 0 && head.isEmpty() && page.isEmpty()) {
+            return ServerPage(listOf(idleTitle(session, chatId, library.name)), 1)
+        }
+        return ServerPage(head + page, if (list.videoDone && list.docDone) list.items.size + shift else null)
     }
 
     /** A folder's videos, newest first: one search over the folder's chats, else its chats one by one. */
@@ -230,6 +244,16 @@ class TelegramServerProvider : ServerProvider {
         )
     )
 
+    private fun idleTitle(session: ServerSession, chatId: Long, name: String): ServerTitle = ServerTitle(
+        MetaPreview(
+            id = ServerItemRef(session.connection.id, "live_$chatId").encode(),
+            type = "movie",
+            name = name,
+            posterShape = PosterShape.Landscape,
+            description = IDLE_TEXT,
+        )
+    )
+
     private suspend fun message(itemId: String): Item {
         val chatId = itemId.substringBefore('_').toLongOrNull()
         val messageId = itemId.substringAfter('_', "").toLongOrNull()
@@ -238,6 +262,12 @@ class TelegramServerProvider : ServerProvider {
         val msg = runCatching { TdClient.request(buildJsonObject { put("@type", "getMessage"); put("chat_id", chatId); put("message_id", messageId) }) }
             .getOrElse { throw ServerException(ServerFailure.NOT_FOUND) }
         return item(msg) ?: throw ServerException(ServerFailure.NOT_FOUND)
+    }
+
+    private suspend fun chatTitle(itemId: String): String {
+        val chatId = itemId.removePrefix("live_").toLongOrNull() ?: return "Telegram"
+        return runCatching { TdClient.request(buildJsonObject { put("@type", "getChat"); put("chat_id", chatId) })["title"].str() }
+            .getOrNull().orEmpty().ifBlank { "Telegram" }
     }
 
     private suspend fun live(itemId: String): TgLive.LiveChat {
@@ -249,7 +279,8 @@ class TelegramServerProvider : ServerProvider {
     override suspend fun details(session: ServerSession, itemId: String): ServerItemDetails {
         val id = ServerItemRef(session.connection.id, itemId).encode()
         if (itemId.startsWith("live_")) {
-            val chat = live(itemId)
+            val chat = runCatching { live(itemId) }.getOrNull()
+                ?: return ServerItemDetails(MetaDetails(id = id, type = "movie", name = chatTitle(itemId), description = IDLE_TEXT), TrackingExternalIds())
             return ServerItemDetails(MetaDetails(id = id, type = "movie", name = "🔴 ${chat.title}", description = "שידור חי בטלגרם"), TrackingExternalIds())
         }
         val it = message(itemId)
@@ -268,7 +299,7 @@ class TelegramServerProvider : ServerProvider {
 
     override suspend fun candidates(session: ServerSession, itemId: String): List<ServerCandidate> {
         if (itemId.startsWith("live_")) {
-            val chat = live(itemId)
+            val chat = runCatching { live(itemId) }.getOrNull() ?: return emptyList()
             return listOf(ServerCandidate(
                 target = ServerPlaybackTarget(ServerItemRef(session.connection.id, itemId), "live:${chat.groupCallId}"),
                 title = "🔴 Telegram",
@@ -331,6 +362,7 @@ class TelegramServerProvider : ServerProvider {
     companion object {
         const val ID = "asafnuvio-telegram"
         private const val LIVE_LIBRARY = "live"
+        private const val IDLE_TEXT = "הערוץ לא משדר כרגע. כשיתחיל שידור, הוא יופיע כאן ראשון."
         private const val REFRESH_MS = 10 * 60_000L
         private const val MIN_BYTES = 20L * 1024 * 1024
         private val VIDEO_EXT = setOf("mkv", "mp4", "avi", "m4v", "ts", "webm", "mov", "wmv")
