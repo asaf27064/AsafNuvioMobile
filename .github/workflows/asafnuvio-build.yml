@@ -159,9 +159,11 @@ jobs:
           set -euo pipefail
           printf '%s' "${LOCAL_PROPERTIES_BASE64}" | base64 --decode > local.properties
           sed -i '' -E "s/^CURRENT_PROJECT_VERSION=.*/CURRENT_PROJECT_VERSION=${{ needs.version.outputs.code }}/" iosApp/Configuration/Version.xcconfig
-          # The iPhone shows the plain version number (iOS wants digits and dots); ours is "<that>-an.<run>".
+          # The iPhone shows digits and dots only; ours is "<x.y.z>-an.<n>", stamped as x.y.<n> so every new file is a
+          # higher version: signing apps (FlareStore, AltStore) read it from the site's /phoneapp/source.json to offer updates.
           name="${{ needs.version.outputs.name }}"
-          sed -i '' -E "s/^MARKETING_VERSION=.*/MARKETING_VERSION=${name%%-an.*}/" iosApp/Configuration/Version.xcconfig
+          base="${name%%-an.*}"; n="${name##*-an.}"
+          sed -i '' -E "s/^MARKETING_VERSION=.*/MARKETING_VERSION=${base%.*}.${n}/" iosApp/Configuration/Version.xcconfig
           # Enhanced's iPhone release settings (its own workflow, profile skip-both): the heavy Kotlin/Native link
           # phases off (and escape analysis and dead-code elimination, whose call graphs alone ran out of memory there:
           # the app file is somewhat bigger), the compiler outside the
