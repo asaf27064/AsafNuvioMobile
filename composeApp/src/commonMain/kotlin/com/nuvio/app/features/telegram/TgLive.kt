@@ -118,7 +118,7 @@ object TgLive {
         }
         synchronized(lock) { containers[groupCallId] = parsed.first }
         report("segment", mapOf("container" to parsed.first, "size" to parsed.second.size.toString(),
-            "head" to parsed.second.take(12).joinToString("") { hex(it) }))
+            "head" to parsed.second.take(12).joinToString("") { hex(it) }, "boxes" to boxes(parsed.second)))
         return parsed
     }
 
@@ -157,6 +157,30 @@ object TgLive {
         val events = int() ?: return null
         repeat(events.coerceIn(0, 64)) { int() ?: return null; str() ?: return null; int() ?: return null; int() ?: return null }
         return container to data.copyOfRange(p, data.size)
+    }
+
+    /** The file's top-level MP4 boxes and those inside moov/moof/traf (whether it is fragmented, where time starts). */
+    private fun boxes(d: ByteArray): String {
+        fun u32(p: Int): Long = ((d[p].toLong() and 0xff) shl 24) or ((d[p + 1].toLong() and 0xff) shl 16) or
+            ((d[p + 2].toLong() and 0xff) shl 8) or (d[p + 3].toLong() and 0xff)
+        fun walk(from: Int, to: Int, depth: Int): String {
+            val out = mutableListOf<String>()
+            var p = from
+            while (p + 8 <= to && out.size < 12) {
+                val size = u32(p)
+                val type = (0 until 4).map { d[p + 4 + it].toInt().toChar() }.joinToString("")
+                val end = if (size < 8) to else minOf(to.toLong(), p + size).toInt()
+                out += when {
+                    (type == "moov" || type == "moof" || type == "traf") && depth < 3 -> "$type(${walk(p + 8, end, depth + 1)})"
+                    type == "tfdt" && p + 16 <= end -> "tfdt=" + (if (d[p + 8].toInt() == 1 && p + 20 <= end) (u32(p + 12) shl 32) or u32(p + 16) else u32(p + 12))
+                    else -> type
+                }
+                if (size < 8) break
+                p = end
+            }
+            return out.joinToString(",")
+        }
+        return runCatching { walk(0, d.size, 0) }.getOrDefault("?").take(280)
     }
 
     private fun hex(b: Byte): String = (b.toInt() and 0xff).toString(16).padStart(2, '0')

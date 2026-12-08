@@ -790,6 +790,7 @@ private fun MobileSettingsScreen(
                     rememberLastProfileEnabled = rememberLastProfileEnabled,
                     onDebugLogsClick = { onPageChange(SettingsPage.DebugLogs) },
                 )
+                SettingsPage.SendReport -> sendReportSettingsContent(isTablet = false)
                 SettingsPage.DebugLogs -> debugLogsSettingsContent(
                     isTablet = false,
                 )
@@ -1265,6 +1266,7 @@ private fun TabletSettingsScreen(
                         rememberLastProfileEnabled = rememberLastProfileEnabled,
                         onDebugLogsClick = { openInlinePage(SettingsPage.DebugLogs) },
                     )
+                    SettingsPage.SendReport -> sendReportSettingsContent(isTablet = true)
                     SettingsPage.DebugLogs -> debugLogsSettingsContent(
                         isTablet = true,
                     )

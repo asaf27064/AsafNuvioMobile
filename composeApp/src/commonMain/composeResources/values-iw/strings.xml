@@ -2608,4 +2608,5 @@ Therefore, duplicate the values-he directory as values-iw. Keep both directories
     <string name="settings_tracking_privacy_section">פרטיות</string>
     <string name="settings_playback_private_viewing">צפייה פרטית</string>
     <string name="settings_playback_private_viewing_description">לא לשמור התקדמות צפייה, את שורת המשך הצפייה או סימון כנצפה, ולא לשלוח את הצפייה לשירותי המעקב המחוברים.</string>
+    <string name="asafnuvio_settings_page_send_report">שליחת דוח</string>
 </resources>

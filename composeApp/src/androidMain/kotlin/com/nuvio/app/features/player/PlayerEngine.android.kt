@@ -1080,6 +1080,11 @@ private fun ExoPlayerSurface(
 
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
+                // AsafNuvio: a Telegram live broadcast that will not play tells the site why (anonymous).
+                if ("/live/" in sourceUrl && "127.0.0.1" in sourceUrl) {
+                    com.nuvio.app.features.telegram.TgLive.report("player_error", mapOf(
+                        "code" to error.errorCodeName, "error" to (error.cause?.toString() ?: error.message ?: "?").take(280)))
+                }
                 syncPlayerViewKeepScreenOn()
                 InAppLogger.error(
                     "ExoPlayer/Android",

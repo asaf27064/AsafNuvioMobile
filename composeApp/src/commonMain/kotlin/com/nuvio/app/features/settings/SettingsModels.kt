@@ -167,6 +167,11 @@ internal enum class SettingsPage(
         category = SettingsCategory.System,
         parentPage = Root,
     ),
+    SendReport(
+        titleRes = Res.string.asafnuvio_settings_page_send_report,
+        category = SettingsCategory.System,
+        parentPage = Root,
+    ),
     DebugLogs(
         titleRes = Res.string.compose_settings_page_debug_logs,
         category = SettingsCategory.System,
@@ -344,6 +349,7 @@ internal val SettingsPage.icon: ImageVector
         SettingsPage.PlaybackP2p -> Icons.Default.Hub
         SettingsPage.Profile -> Icons.Default.Person
         SettingsPage.WhatsNew -> Icons.Default.NewReleases
+        SettingsPage.SendReport -> Icons.Default.BugReport
         SettingsPage.DebugLogs -> Icons.Default.BugReport
         SettingsPage.Downloads -> Icons.Default.Download
         SettingsPage.Omdb -> Icons.Default.Link
