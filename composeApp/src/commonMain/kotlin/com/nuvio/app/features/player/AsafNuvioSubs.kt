@@ -169,8 +169,11 @@ internal fun PlayerScreenRuntime.AsafNuvioSubtitleNotices(modifier: Modifier = M
             now.addonSubtitles.isNotEmpty() || now.subtitleTracks.isNotEmpty() -> getString(Res.string.asafnuvio_sub_none)
             else -> null
         }
-        delay(5_000)
-        startText = null
+    }
+    // Hidden by its own timer: the one above restarts when playback pauses, and a pause in those 5 seconds used to
+    // cancel the hiding, so the line stayed on screen (a viewer, 2026-12-09).
+    LaunchedEffect(startText) {
+        if (startText != null) { delay(5_000); startText = null }
     }
 
     val text = aiText ?: startText

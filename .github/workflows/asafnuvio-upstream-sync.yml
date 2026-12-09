@@ -48,7 +48,9 @@ jobs:
         run: |
           set -euo pipefail
           git remote add upstream "$URL"
-          git fetch --no-tags upstream "$BRANCH"
+          # No submodules: official Nuvio added one (libass-android) without its address in .gitmodules, and the
+          # on-demand submodule fetch failed the job every day since 2026-12-07.
+          git -c fetch.recurseSubmodules=false fetch --no-tags --no-recurse-submodules upstream "$BRANCH"
           new=$(git rev-list --count HEAD..upstream/"$BRANCH")
           if [ "$new" = "0" ]; then echo "$NAME: up to date."; exit 0; fi
           open=$(gh pr list --repo "${GITHUB_REPOSITORY}" --base asafnuvio --state open --json number,headRepositoryOwner --jq "[.[] | select(.headRepositoryOwner.login == \"$OWNER\")] | length")

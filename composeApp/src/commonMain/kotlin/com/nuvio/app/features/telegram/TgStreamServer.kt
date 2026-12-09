@@ -61,6 +61,8 @@ object TgStreamServer {
     private val readers = mutableMapOf<Int, Int>()
     private val idleCancels = mutableMapOf<Int, Job>()
     private val ticks = mutableMapOf<Int, MutableStateFlow<Long>>()
+    /** The newest reader of each file: an older one that is still waiting for bytes leaves (see [pump]). */
+    private val generations = mutableMapOf<Int, Int>()
     @Volatile private var lastTidy = 0L
 
     /** Wakes readers waiting for bytes when TDLib reports progress. */
@@ -130,8 +132,9 @@ object TgStreamServer {
                     when {
                         gc == null -> status(out, 404, "Not Found")
                         path.getOrNull(4) == "index.m3u8" -> serveLiveList(gc, out)
+                        path.getOrNull(4) == "init.mp4" -> serveLiveInit(gc, out)
                         else -> serveLiveSegment(gc, path.getOrNull(4)?.toIntOrNull(), path.getOrNull(5)?.toIntOrNull(),
-                            path.getOrNull(6)?.substringBefore('.')?.toLongOrNull(), out)
+                            path.getOrNull(6)?.substringBefore('.')?.toLongOrNull(), path.getOrNull(6)?.substringAfter('.', "") == "m4s", out)
                     }
                 }
                 path[2] == "thumb" -> {
@@ -199,6 +202,7 @@ object TgStreamServer {
 
     private suspend fun pump(fileId: Int, start: Long, end: Long, out: ByteWriteChannel) {
         val tick = synchronized(lock) { ticks.getOrPut(fileId) { MutableStateFlow(0L) } }
+        val gen = synchronized(lock) { ((generations[fileId] ?: 0) + 1).also { generations[fileId] = it } }
         var file = download(fileId, start)
         var pos = start
         var reader: TgFileReader? = null
@@ -214,6 +218,9 @@ object TgStreamServer {
                     put("@type", "getFileDownloadedPrefixSize"); put("file_id", fileId); put("offset", pos)
                 }).long("size")
                 if (ready <= 0) {
+                    // A newer reader (the player seeked and opened another connection): this one's player is gone, and
+                    // asking TDLib for this offset again would pull the download away from the new one (2026-12-09).
+                    if (synchronized(lock) { generations[fileId] } != gen) throw IllegalStateException("a newer reader took over")
                     if (waitedMs >= STALL_LIMIT_MS) throw IllegalStateException("Telegram download stalled")
                     // TDLib may have moved to another reader's offset or stopped: ask again for ours.
                     if (waitedMs > 0 && waitedMs % 4_000 < WAIT_STEP_MS) file = download(fileId, pos)
@@ -310,10 +317,13 @@ object TgStreamServer {
         val durMs = (1000L shr stream.scale.coerceIn(0, 6)).coerceAtLeast(1)
         val last = (stream.endMs / durMs) - 1 // the segment that ends where the stream is now
         val first = last - TgLive.WINDOW + 1
-        val ext = if (TgLive.container(groupCallId) == "mp4") "mp4" else "ts"
+        // An ordinary MP4 per second (what channels' broadcasts send) is rewritten as fragmented MP4 behind one init
+        // file (Mp4Frag); anything else is listed as it comes.
+        val fragmented = liveInit(groupCallId, stream, first * durMs) != null
+        val ext = if (fragmented) "m4s" else if (TgLive.container(groupCallId) == "mp4") "mp4" else "ts"
         val seconds = "${durMs / 1000}.${(durMs % 1000).toString().padStart(3, '0')}"
         val list = buildString {
-            append("#EXTM3U\n#EXT-X-VERSION:3\n")
+            append(if (fragmented) "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MAP:URI=\"init.mp4\"\n" else "#EXTM3U\n#EXT-X-VERSION:3\n")
             append("#EXT-X-TARGETDURATION:").append(((durMs + 999) / 1000).coerceAtLeast(1)).append('\n')
             append("#EXT-X-MEDIA-SEQUENCE:").append(first).append('\n')
             for (i in first..last) {
@@ -326,10 +336,32 @@ object TgStreamServer {
         out.writeFully(bytes, 0, bytes.size)
     }
 
-    private suspend fun serveLiveSegment(groupCallId: Int, channel: Int?, scale: Int?, offsetMs: Long?, out: ByteWriteChannel) {
+    /** The init file of a broadcast, made once from one of its seconds (the tracks and codecs do not change). */
+    private val liveInits = mutableMapOf<Int, ByteArray>()
+
+    private suspend fun liveInit(groupCallId: Int, stream: TgLive.Stream, offsetMs: Long): ByteArray? {
+        synchronized(lock) { liveInits[groupCallId] }?.let { return it }
+        val seg = TgLive.segment(groupCallId, stream.channel, stream.scale, offsetMs) ?: return null
+        if (seg.first != "mp4" && seg.first != "mov") return null
+        val movie = Mp4Frag.parse(seg.second) ?: return null
+        return Mp4Frag.init(movie).also { synchronized(lock) { liveInits[groupCallId] = it } }
+    }
+
+    private suspend fun serveLiveInit(groupCallId: Int, out: ByteWriteChannel) {
+        val init = synchronized(lock) { liveInits[groupCallId] } ?: return status(out, 404, "Not Found")
+        write(out, "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: ${init.size}\r\nCache-Control: max-age=3600\r\nConnection: close\r\n\r\n")
+        out.writeFully(init, 0, init.size)
+    }
+
+    private suspend fun serveLiveSegment(groupCallId: Int, channel: Int?, scale: Int?, offsetMs: Long?, fragmented: Boolean, out: ByteWriteChannel) {
         if (channel == null || scale == null || offsetMs == null) return status(out, 404, "Not Found")
-        val seg = TgLive.segment(groupCallId, channel, scale, offsetMs) ?: return status(out, 404, "Not Found")
-        val type = when (seg.first) { "mpegts" -> "video/mp2t"; "mp4", "mov" -> "video/mp4"; else -> "application/octet-stream" }
+        val got = TgLive.segment(groupCallId, channel, scale, offsetMs) ?: return status(out, 404, "Not Found")
+        val seg = if (!fragmented) got else {
+            val movie = Mp4Frag.parse(got.second) ?: return status(out, 404, "Not Found")
+            val durMs = (1000L shr scale.coerceIn(0, 6)).coerceAtLeast(1)
+            "fmp4" to Mp4Frag.fragment(got.second, movie, (offsetMs / durMs % Int.MAX_VALUE).toInt(), offsetMs)
+        }
+        val type = when (seg.first) { "mpegts" -> "video/mp2t"; "mp4", "mov", "fmp4" -> "video/mp4"; else -> "application/octet-stream" }
         write(out, "HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: ${seg.second.size}\r\nCache-Control: max-age=60\r\nConnection: close\r\n\r\n")
         out.writeFully(seg.second, 0, seg.second.size)
     }
