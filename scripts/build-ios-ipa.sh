@@ -64,7 +64,9 @@ app_path="${app_paths[0]}"
 app_bundle_name="$(basename "${app_path}")"
 
 built_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${app_path}/Info.plist")"
-if [[ "${built_version}" != "${version}" && "${built_version}" != "${version%%-an.*}" ]]; then # AsafNuvio: "1.1.0" for "1.1.0-an.N"
+# AsafNuvio: "1.1.0-an.N" is stamped as "1.1.N" since 2026-12-08 (each file a higher version for signing apps' sources).
+stamped_version="${version%%-an.*}"; stamped_version="${stamped_version%.*}.${version##*-an.}"
+if [[ "${built_version}" != "${version}" && "${built_version}" != "${version%%-an.*}" && "${built_version}" != "${stamped_version}" ]]; then
     echo "Built iOS version ${built_version} does not match ${version}." >&2
     exit 1
 fi
