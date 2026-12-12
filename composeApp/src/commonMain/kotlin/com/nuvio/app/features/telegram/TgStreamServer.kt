@@ -72,8 +72,28 @@ object TgStreamServer {
     }
 
     /** The player's address for a Telegram file. */
-    fun urlFor(fileId: Int, fileName: String): String =
-        "http://127.0.0.1:${ensureStarted()}/tg/$key/$fileId/${encode(fileName.ifBlank { "video.mp4" })}"
+    fun urlFor(fileId: Int, fileName: String, chatId: Long = 0, messageId: Long = 0): String =
+        "http://127.0.0.1:${ensureStarted()}/tg/$key/$fileId/${encode(fileName.ifBlank { "video.mp4" })}" +
+            if (chatId != 0L && messageId != 0L) "?c=$chatId&m=$messageId" else ""
+
+    /**
+     * The file's id now (2026-12-12): an address saved for Continue watching can hold an id from an earlier Telegram
+     * session, which TDLib no longer knows (a film on a TV box would not start after a resume). With the chat and the
+     * message in the address, the message is read again for its file.
+     */
+    private suspend fun currentFileId(fileId: Int, chatId: Long?, messageId: Long?): Int {
+        if (chatId == null || messageId == null || chatId == 0L || messageId == 0L) return fileId
+        val message = runCatching {
+            TdClient.request(buildJsonObject { put("@type", "getMessage"); put("chat_id", chatId); put("message_id", messageId) })
+        }.getOrNull() ?: return fileId
+        val content = message["content"]?.jsonObject ?: return fileId
+        val file = when (content["@type"].str()) {
+            "messageVideo" -> content["video"]?.jsonObject?.get("video")?.jsonObject
+            "messageDocument" -> content["document"]?.jsonObject?.get("document")?.jsonObject
+            else -> null
+        }
+        return file?.get("id").str()?.toIntOrNull() ?: fileId
+    }
 
     /** A video's cover image (its Telegram thumbnail). */
     fun thumbUrlFor(fileId: Int): String = "http://127.0.0.1:${ensureStarted()}/tg/$key/thumb/$fileId.jpg"
@@ -142,9 +162,12 @@ object TgStreamServer {
                     if (thumbId == null) status(out, 404, "Not Found") else serveThumb(thumbId, method == "HEAD", out)
                 }
                 else -> {
-                    val fileId = path[2].toIntOrNull()
-                    if (fileId == null) status(out, 404, "Not Found")
-                    else serve(fileId, path.getOrNull(3).orEmpty(), headers["range"], method == "HEAD", out)
+                    val query = parts.getOrNull(1).orEmpty().substringAfter('?', "").split('&')
+                        .mapNotNull { kv -> kv.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
+                    val savedId = path[2].toIntOrNull()
+                    if (savedId == null) status(out, 404, "Not Found")
+                    else serve(currentFileId(savedId, query["c"]?.toLongOrNull(), query["m"]?.toLongOrNull()),
+                        path.getOrNull(3).orEmpty(), headers["range"], method == "HEAD", out)
                 }
             }
         } catch (e: CancellationException) {

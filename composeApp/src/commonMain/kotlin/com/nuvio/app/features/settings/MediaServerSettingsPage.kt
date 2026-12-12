@@ -194,9 +194,14 @@ private fun MediaServerSettingsBody(
             // AsafNuvio: Telegram can hold hundreds of groups and channels: a search, select all / clear all, chosen first.
             val telegram = connection.providerId == com.nuvio.app.features.telegram.TelegramServerProvider.ID
             var libraryQuery by remember(connection.id) { mutableStateOf("") }
+            // The chosen rows first, as they were when the page opened: re-sorting on every switch moved the row just
+            // turned on out of sight, which on a car's short screen looked like the switch did nothing (2026-12-11).
+            val chosenAtOpen = remember(connection.id, connection.libraries.isEmpty()) {
+                connection.libraries.filter { it.selected }.map { it.id }.toSet()
+            }
             val shownLibraries = if (!telegram) connection.libraries else connection.libraries
                 .filter { libraryQuery.isBlank() || it.name.contains(libraryQuery.trim(), ignoreCase = true) }
-                .sortedWith(compareByDescending<com.nuvio.app.features.servers.ServerLibrary> { it.selected }.thenBy { it.name.lowercase() })
+                .sortedWith(compareByDescending<com.nuvio.app.features.servers.ServerLibrary> { it.id in chosenAtOpen }.thenBy { it.name.lowercase() })
             if (telegram && connection.libraries.isNotEmpty()) {
                 TelegramLibraryTools(
                     query = libraryQuery,

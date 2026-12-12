@@ -55,7 +55,8 @@ internal object TelegramStreams {
         if (!TdClient.hasSession()) return emptyList()
         if (!videoId.startsWith("tt") && !videoId.startsWith("tmdb:")) return emptyList()
         TgIndex.kick()
-        return listOf(ServerStreamSource(ADDON_ID, SOURCE_NAME, preferred = false) { search(type, videoId, season, episode) })
+        // First and on its own among the sources, not after the add-ons (a viewer, 2026-12-11).
+        return listOf(ServerStreamSource(ADDON_ID, SOURCE_NAME, preferred = true) { search(type, videoId, season, episode) })
     }
 
     private suspend fun search(type: String, videoId: String, season: Int?, episode: Int?): List<StreamItem> {
@@ -159,6 +160,7 @@ internal object TelegramStreams {
 
     private class Candidate(
         val chatId: Long,
+        val messageId: Long,
         val fileId: Int,
         val uniqueId: String,
         val fileName: String,
@@ -197,7 +199,8 @@ internal object TelegramStreams {
         val uniqueId = file["remote"]?.jsonObject?.get("unique_id").str().orEmpty().ifEmpty { "$chatId:$fileId" }
         val text = "$fileName\n$caption"
         val (quality, value) = qualityOf(text, height)
-        return Candidate(chatId, fileId, uniqueId, fileName, text, size, quality, value)
+        val messageId = message["id"].str()?.toLongOrNull() ?: 0L
+        return Candidate(chatId, messageId, fileId, uniqueId, fileName, text, size, quality, value)
     }
 
     private suspend fun toStream(c: Candidate, tagged: Boolean): StreamItem {
@@ -206,7 +209,7 @@ internal object TelegramStreams {
         return StreamItem(
             name = listOfNotNull(if (tagged) "📌 $SOURCE_NAME" else SOURCE_NAME, c.quality).joinToString(" "),
             description = listOf(name, chat).filter { it.isNotBlank() }.joinToString("\n"),
-            url = TgStreamServer.urlFor(c.fileId, c.fileName.ifBlank { "video.mp4" }),
+            url = TgStreamServer.urlFor(c.fileId, c.fileName.ifBlank { "video.mp4" }, c.chatId, c.messageId),
             sourceName = SOURCE_NAME,
             addonName = SOURCE_NAME,
             addonId = ADDON_ID,
