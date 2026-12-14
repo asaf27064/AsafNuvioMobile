@@ -48,6 +48,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.Cue
@@ -159,6 +160,7 @@ actual fun PlatformPlayerSurface(
     modifier: Modifier,
     playWhenReady: Boolean,
     initialPositionMs: Long?,
+    initialProgressFraction: Float?,
     initialPositionRequestKey: String?,
     resizeMode: PlayerResizeMode,
     playbackEngine: AndroidPlaybackEngine?,
@@ -248,6 +250,7 @@ actual fun PlatformPlayerSurface(
             modifier = modifier,
             playWhenReady = playWhenReady && castBridge?.isCasting != true,
             initialPositionMs = initialPositionMs,
+            initialProgressFraction = initialProgressFraction,
             initialPositionRequestKey = initialPositionRequestKey,
             resizeMode = resizeMode,
             useNativeController = useNativeController,
@@ -261,9 +264,11 @@ actual fun PlatformPlayerSurface(
             onError = surfaceOnError,
         )
         ResolvedAndroidPlaybackEngine.Libmpv -> {
+            val libmpvStartPositionMs = initialPositionMs?.takeIf { it > 0L } ?: 0L
+            val libmpvStartFraction = initialProgressFraction.resumeStartFraction(libmpvStartPositionMs)
             LaunchedEffect(initialPositionRequestKey) {
                 initialPositionRequestKey?.let { key ->
-                    onInitialPositionHandled(key, false)
+                    onInitialPositionHandled(key, libmpvStartPositionMs > 0L || libmpvStartFraction != null)
                 }
             }
             LibmpvPlayerSurface(
@@ -283,6 +288,8 @@ actual fun PlatformPlayerSurface(
                 animeContent = animeContent,
                 preferredSubtitleLanguage = playerSettings.preferredSubtitleLanguage,
                 controlsVisible = controlsVisible,
+                startPositionMs = libmpvStartPositionMs,
+                startFraction = libmpvStartFraction,
                 onControllerReady = surfaceOnControllerReady,
                 onSnapshot = surfaceOnSnapshot,
                 onError = surfaceOnError,
@@ -320,6 +327,7 @@ private fun ExoPlayerSurface(
     modifier: Modifier,
     playWhenReady: Boolean,
     initialPositionMs: Long?,
+    initialProgressFraction: Float?,
     initialPositionRequestKey: String?,
     resizeMode: PlayerResizeMode,
     useNativeController: Boolean,
@@ -426,6 +434,9 @@ private fun ExoPlayerSurface(
     var chaptersProbeDone by remember(playerSourceKey) { mutableStateOf(false) }
     var playbackResumeGeneration by remember(playerSourceKey) { mutableStateOf(0) }
     val stallSession = remember(playerSourceKey) { PlaybackReopenSession(initialPositionMs) }
+    val fractionResume = remember(playerSourceKey) {
+        FractionResumeHold(initialProgressFraction.resumeStartFraction(initialPositionMs ?: 0L))
+    }
     val effectiveDecoderPriority = decoderPriorityOverride ?: playerSettings.decoderPriority
     val volumeBoostAudioProcessor = remember(playerSourceKey) {
         PlayerOutputAudioProcessor(stereoDownmixEnabled = !playerSettings.androidAudioPassthroughEnabled)
@@ -768,6 +779,7 @@ private fun ExoPlayerSurface(
                     animeBuilt = animeVideoEffects.isNotEmpty(),
                     upscaleEnabled = animeUpscaleEnabled,
                     lineSharpenEnabled = animeLineSharpenEnabled,
+                    sharpenMode = liveAnimeSettings.androidAnimeSharpenMode,
                 )
             }
         } else {
@@ -791,6 +803,7 @@ private fun ExoPlayerSurface(
                         animeBuilt = animeVideoEffects.isNotEmpty(),
                         upscaleEnabled = animeUpscaleEnabled,
                         lineSharpenEnabled = animeLineSharpenEnabled,
+                        sharpenMode = liveAnimeSettings.androidAnimeSharpenMode,
                     )
                 }
         }
@@ -846,7 +859,7 @@ private fun ExoPlayerSurface(
                         discFeaturePositionMs = session.featurePositionMs,
                     )
                 }
-            }
+            }.withFractionResumeHold(fractionResume)
         latestOnSnapshot.value(snapshot)
         nowPlayingController.syncPlayback(snapshot)
     }
@@ -879,6 +892,13 @@ private fun ExoPlayerSurface(
             playerChapters = chapters
             dispatchExoPlayerSnapshot()
         }
+    }
+
+    fun releaseFractionResumeHold() {
+        if (!fractionResume.isHolding) return
+        fractionResume.fraction = null
+        exoPlayer.playWhenReady = latestPlayWhenReady.value
+        dispatchExoPlayerSnapshot()
     }
 
     DisposableEffect(nowPlayingController) {
@@ -929,12 +949,13 @@ private fun ExoPlayerSurface(
         // A Usenet engine link's startup is timed from here to its first frame.
         UsenetPlayback.markStartup(sourceUrl, "prepare")
         exoPlayer.setPlaybackMediaItem(mediaItem, requestedStartPositionMs)
+        if (fractionResume.isHolding) exoPlayer.playWhenReady = false
         exoPlayer.prepare()
         if (!stallSession.isReopening(fallbackStartPositionMs)) {
             initialPositionRequestKey?.let { key ->
                 latestOnInitialPositionHandled.value(
                     key,
-                    requestedStartPositionMs != null,
+                    requestedStartPositionMs != null || fractionResume.isHolding,
                 )
             }
         }
@@ -1015,17 +1036,19 @@ private fun ExoPlayerSurface(
         animeContent,
         liveSettings.androidAnimeUpscaleEnabled,
         liveSettings.androidAnimeLineSharpenEnabled,
+        liveSettings.androidAnimeSharpenMode,
     ) {
         val upscale = animeContent && liveSettings.androidAnimeUpscaleEnabled
         val sharpen = animeContent && liveSettings.androidAnimeLineSharpenEnabled
         if (playerSettings.tunnelingEnabled) return@LaunchedEffect
-        if (exoVideoEffects.matches(upscale, sharpen)) return@LaunchedEffect
+        if (exoVideoEffects.matches(upscale, sharpen, liveSettings.androidAnimeSharpenMode)) return@LaunchedEffect
         if (!exoVideoEffects.pipelineConfigured && !upscale && !sharpen) {
             exoVideoEffects.update(
                 pipelineConfigured = false,
                 animeBuilt = false,
                 upscaleEnabled = false,
                 lineSharpenEnabled = false,
+                sharpenMode = liveSettings.androidAnimeSharpenMode,
             )
             return@LaunchedEffect
         }
@@ -1234,6 +1257,11 @@ private fun ExoPlayerSurface(
                     syncPlayerViewKeepScreenOn()
                     return
                 }
+                if (playbackState == Player.STATE_READY && fractionResume.isHolding) {
+                    val awaitsVideoFrame = fractionResume.seekIssued &&
+                        exoPlayer.currentTracks.containsType(C.TRACK_TYPE_VIDEO)
+                    if (!awaitsVideoFrame) releaseFractionResumeHold()
+                }
                 if (playbackState == Player.STATE_READY) {
                     fallbackStartPositionMs = null
                     stallSession.onReady()
@@ -1261,6 +1289,19 @@ private fun ExoPlayerSurface(
                 dispatchExoPlayerSnapshot()
             }
 
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                val fraction = fractionResume.fraction ?: return
+                if (fractionResume.seekIssued) return
+                val durationMs = exoPlayer.duration
+                if (durationMs <= 0L) return
+                if (exoPlayer.isCurrentMediaItemSeekable) {
+                    fractionResume.seekIssued = true
+                    exoPlayer.seekTo((durationMs.toDouble() * fraction.toDouble()).toLong())
+                } else {
+                    releaseFractionResumeHold()
+                }
+            }
+
             override fun onRenderedFirstFrame() {
                 InAppLogger.info(
                     "ExoPlayer/Android",
@@ -1268,6 +1309,7 @@ private fun ExoPlayerSurface(
                         "elapsedMs=${diagnosticElapsedSince(playbackDiagnostics.prepareStartedAtMs)} " +
                         "positionMs=${exoPlayer.currentPosition.coerceAtLeast(0L)}",
                 )
+                if (fractionResume.seekIssued) releaseFractionResumeHold()
                 Log.i(
                     PLAYER_DIAGNOSTIC_TAG,
                     "firstFrame attempt=${playbackDiagnostics.attempt} " +
@@ -1288,6 +1330,7 @@ private fun ExoPlayerSurface(
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 InAppLogger.info("ExoPlayer/Android", "videoSize=${videoSize.toLogSummary()}")
+                dispatchExoPlayerSnapshot()
                 if (videoSize.width > 0 && videoSize.height > 0) {
                     // Include anamorphic pixel width so fitted subtitle geometry follows
                     // the display aspect ratio reported by Media3.
@@ -1475,7 +1518,7 @@ private fun ExoPlayerSurface(
                         "ExoPlayer/Android",
                         "lifecycle ON_START restorePlayWhenReady=${latestPlayWhenReady.value}",
                     )
-                    exoPlayer.playWhenReady = latestPlayWhenReady.value
+                    exoPlayer.playWhenReady = latestPlayWhenReady.value && !fractionResume.isHolding
                 }
                 Lifecycle.Event.ON_STOP -> {
                     val isInPictureInPicture =
@@ -1518,7 +1561,7 @@ private fun ExoPlayerSurface(
     }
 
     LaunchedEffect(exoPlayer, playWhenReady) {
-        exoPlayer.playWhenReady = latestPlayWhenReady.value
+        exoPlayer.playWhenReady = latestPlayWhenReady.value && !fractionResume.isHolding
         syncPlayerViewKeepScreenOn()
         dispatchExoPlayerSnapshot()
     }
@@ -2013,6 +2056,8 @@ private fun LibmpvPlayerSurface(
     animeContent: Boolean,
     preferredSubtitleLanguage: String?,
     controlsVisible: Boolean,
+    startPositionMs: Long,
+    startFraction: Float?,
     onControllerReady: (PlayerEngineController) -> Unit,
     onSnapshot: (PlayerPlaybackSnapshot) -> Unit,
     onError: (String?) -> Unit,
@@ -2324,6 +2369,8 @@ private fun LibmpvPlayerSurface(
             clearKeys = clearKeys,
             externalSubtitles = externalSubtitles,
             playWhenReady = latestPlayWhenReady.value,
+            startPositionMs = startPositionMs,
+            startFraction = startFraction,
         )
     }
 
@@ -2333,6 +2380,7 @@ private fun LibmpvPlayerSurface(
         animeContent,
         liveAnimeSettings.androidAnimeUpscaleEnabled,
         liveAnimeSettings.androidAnimeLineSharpenEnabled,
+        liveAnimeSettings.androidAnimeSharpenMode,
     ) {
         val view = playerViewRef ?: return@LaunchedEffect
         val paths = AnimeShaders.mpvShaderPaths(
@@ -2766,6 +2814,8 @@ private class NuvioLibmpvView(
         clearKeys: String?,
         externalSubtitles: List<com.nuvio.app.features.streams.StreamSubtitle>,
         playWhenReady: Boolean,
+        startPositionMs: Long = 0L,
+        startFraction: Float? = null,
     ) {
         surfaceReady.await()
         withContext(mpvDispatcher) {
@@ -2790,7 +2840,9 @@ private class NuvioLibmpvView(
                     currentRequestHeaders = effectiveHeaders
                     startedWithCachedFallbackUa = effectiveHeaders != requestHeaders
                     fallbackUserAgentRetried = false
-                    loadCurrentSourceNow(playWhenReady = playWhenReady)
+                    initialStartPositionMs = startPositionMs
+                    initialStartFraction = startFraction
+                    loadCurrentSourceNow(playWhenReady = playWhenReady, useInitialStart = true)
                 } else {
                     applyRequestHeadersNow(currentRequestHeaders)
                     setPausedNow(!playWhenReady)
@@ -2814,7 +2866,7 @@ private class NuvioLibmpvView(
                 fallbackUserAgentRetried = true
                 currentRequestHeaders = originalRequestHeaders
                 Log.w(PLAYER_DIAGNOSTIC_TAG, "mpv_ua_cache_evict httpStatus=$httpStatus")
-                loadCurrentSourceNow(playWhenReady = playWhenReady, resumePositionMs = resumePositionMs)
+                loadCurrentSourceNow(playWhenReady = playWhenReady, resumePositionMs = resumePositionMs, useInitialStart = true)
                 return@withContext true
             }
             if (!PlayerPlaybackNetworking.shouldRetryWithFallbackUserAgent(
@@ -2828,12 +2880,19 @@ private class NuvioLibmpvView(
             fallbackUserAgentRetried = true
             currentRequestHeaders = PlayerPlaybackNetworking.withFallbackUserAgent(currentRequestHeaders)
             Log.w(PLAYER_DIAGNOSTIC_TAG, "mpv_ua_fallback_retry httpStatus=$httpStatus")
-            loadCurrentSourceNow(playWhenReady = playWhenReady, resumePositionMs = resumePositionMs)
+            loadCurrentSourceNow(playWhenReady = playWhenReady, resumePositionMs = resumePositionMs, useInitialStart = true)
             true
         }
     }
 
-    private fun loadCurrentSourceNow(playWhenReady: Boolean, resumePositionMs: Long = 0L) {
+    private var initialStartPositionMs = 0L
+    private var initialStartFraction: Float? = null
+
+    private fun loadCurrentSourceNow(
+        playWhenReady: Boolean,
+        resumePositionMs: Long = 0L,
+        useInitialStart: Boolean = false,
+    ) {
         val sourceUrl = currentSourceUrl ?: return
         startupAttemptId.incrementAndGet()
         applyRequestHeadersNow(currentRequestHeaders)
@@ -2841,8 +2900,15 @@ private class NuvioLibmpvView(
         setPausedNow(!playWhenReady)
         mpv.setPropertyString("aid", "auto")
         fileLoaded = false
-        if (resumePositionMs > 0L) {
-            val startOption = String.format(Locale.US, "start=+%.3f", resumePositionMs / 1000.0)
+        val useInitial = useInitialStart && resumePositionMs <= 0L
+        val startPositionMs = if (useInitial) initialStartPositionMs else resumePositionMs
+        val startFraction = initialStartFraction.takeIf { useInitial }
+        val startOption = when {
+            startPositionMs > 0L -> String.format(Locale.US, "start=+%.3f", startPositionMs / 1000.0)
+            startFraction != null -> String.format(Locale.US, "start=%.4f%%", startFraction * 100f)
+            else -> null
+        }
+        if (startOption != null) {
             mpv.command("loadfile", sourceUrl.toMpvSource(), "replace", "-1", startOption)
         } else {
             mpv.command("loadfile", sourceUrl.toMpvSource(), "replace")
@@ -3984,11 +4050,13 @@ private class ExoMediaInfoCache {
 private data class AnimeToggles(
     val androidAnimeUpscaleEnabled: Boolean,
     val androidAnimeLineSharpenEnabled: Boolean,
+    val androidAnimeSharpenMode: Int,
 )
 
 private fun PlayerSettingsUiState.animeToggles() = AnimeToggles(
     androidAnimeUpscaleEnabled = androidAnimeUpscaleEnabled,
     androidAnimeLineSharpenEnabled = androidAnimeLineSharpenEnabled,
+    androidAnimeSharpenMode = androidAnimeSharpenMode,
 )
 
 @Composable
@@ -4014,21 +4082,27 @@ private class ExoVideoEffectsHolder {
     private var upscaleEnabled = false
     @Volatile
     private var lineSharpenEnabled = false
+    @Volatile
+    private var sharpenMode = -1
 
     fun update(
         pipelineConfigured: Boolean,
         animeBuilt: Boolean,
         upscaleEnabled: Boolean,
         lineSharpenEnabled: Boolean,
+        sharpenMode: Int,
     ) {
         this.pipelineConfigured = pipelineConfigured
         this.animeBuilt = animeBuilt
         this.upscaleEnabled = upscaleEnabled
         this.lineSharpenEnabled = lineSharpenEnabled
+        this.sharpenMode = sharpenMode
     }
 
-    fun matches(upscaleEnabled: Boolean, lineSharpenEnabled: Boolean): Boolean =
-        this.upscaleEnabled == upscaleEnabled && this.lineSharpenEnabled == lineSharpenEnabled
+    fun matches(upscaleEnabled: Boolean, lineSharpenEnabled: Boolean, sharpenMode: Int): Boolean =
+        this.upscaleEnabled == upscaleEnabled &&
+            this.lineSharpenEnabled == lineSharpenEnabled &&
+            this.sharpenMode == sharpenMode
 
     fun libassRenderMode(configuredMode: String): String =
         if (animeBuilt) "VIDEO_EFFECT" else configuredMode
