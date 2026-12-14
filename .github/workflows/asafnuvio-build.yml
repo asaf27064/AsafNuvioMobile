@@ -85,6 +85,8 @@ jobs:
         run: |
           set -euo pipefail
           echo "" >> local.properties
+          # IntroDB: the public intro, recap and credits times the skip button uses (no key; the official Nuvio uses it).
+          echo "INTRODB_API_URL=https://api.introdb.app/" >> local.properties
           for k in TRAKT_CLIENT_ID TRAKT_CLIENT_SECRET SIMKL_CLIENT_ID SIMKL_APP_NAME MDBLIST_CLIENT_ID WETRAKR_CLIENT_ID TMDB_API_KEY TVDB_API_KEY; do
             v=$(printf '%s' "${!k}" | tr -d '[:space:]')
             if [ -n "$v" ]; then echo "$k=$v" >> local.properties; echo "$k: set"; else echo "$k: not set"; fi
@@ -193,6 +195,8 @@ jobs:
         run: |
           set -euo pipefail
           echo "" >> local.properties
+          # IntroDB: the public intro, recap and credits times the skip button uses (no key; the official Nuvio uses it).
+          echo "INTRODB_API_URL=https://api.introdb.app/" >> local.properties
           for k in TRAKT_CLIENT_ID TRAKT_CLIENT_SECRET SIMKL_CLIENT_ID SIMKL_APP_NAME MDBLIST_CLIENT_ID WETRAKR_CLIENT_ID TMDB_API_KEY TVDB_API_KEY; do
             v=$(printf '%s' "${!k}" | tr -d '[:space:]')
             if [ -n "$v" ]; then echo "$k=$v" >> local.properties; echo "$k: set"; else echo "$k: not set"; fi
