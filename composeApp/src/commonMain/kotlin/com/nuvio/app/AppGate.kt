@@ -170,7 +170,8 @@ internal fun AppGate(
     val gateScope = rememberCoroutineScope()
     var gateScreen by rememberSaveable { mutableStateOf(AppGateScreen.Loading.name) }
     var introHoldElapsed by rememberSaveable { mutableStateOf(false) }
-    val playLaunchIntro = remember { !introHoldElapsed }
+    // AsafNuvio: our own AsafNuvio intro stays; the animated Nuvio logo (Enhanced, from the official app) is not played.
+    val playLaunchIntro = remember { false }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(if (playLaunchIntro) AppLaunchIntroMaxDurationMs else AppIntroMinDurationMs)
         introHoldElapsed = true
