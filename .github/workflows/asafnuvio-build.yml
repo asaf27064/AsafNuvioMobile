@@ -4,6 +4,10 @@
 name: AsafNuvio build
 
 on:
+  push:
+    # claude/auto-*: the daily cloud check of Enhanced and official Nuvio (Asaf, 2026-12-16): an Android test build
+    # (no iPhone, to spare the Mac queue), then a message to Asaf. [report-only] commits skip the build.
+    branches: ['claude/auto-**']
   workflow_dispatch:
     inputs:
       release:
@@ -20,6 +24,7 @@ concurrency:
 
 jobs:
   version:
+    if: ${{ !contains(github.event.head_commit.message, '[report-only]') }}
     runs-on: ubuntu-latest
     outputs:
       name: ${{ steps.v.outputs.name }}
@@ -133,6 +138,7 @@ jobs:
 
   ios:
     needs: version
+    if: ${{ github.event_name != 'push' }}
     # iOS 27 APIs (UIHingeInteraction, verticalBarEdge...): Xcode 27, which macos-15 does not have (16.x only).
     runs-on: macos-26
     timeout-minutes: 150
@@ -246,3 +252,26 @@ jobs:
           gh release create "v${name}" "${files[@]}" --repo "${GITHUB_REPOSITORY}" \
             --title "AsafNuvio ${name}" --latest \
             --notes "גרסה חדשה של האפליקציה."
+
+  notify:
+    # The daily cloud check: the Android build's result and the agent's summary (its commit message) to Asaf.
+    needs: [version, android]
+    if: ${{ always() && github.event_name == 'push' && startsWith(github.ref_name, 'claude/auto-') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Message to Asaf
+        env:
+          KEY: ${{ secrets.GH_NOTIFY_KEY }}
+          RESULT: ${{ needs.android.result }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          case "$RESULT" in
+            success) r="✅ הבנייה לבדיקה (אנדרואיד) עברה. כדי לשחרר: לבקש מ־Claude לבדוק באמולטור ולשחרר" ;;
+            skipped) r="📋 דוח בלבד, לא נבנה כלום" ;;
+            *) r="❌ הבנייה לבדיקה נכשלה ($RESULT)" ;;
+          esac
+          jq -n --arg title "בדיקה יומית: AsafNuvio לטלפון ולאייפון" --arg result "$r" --arg message "$MESSAGE" --arg url "$URL" \
+            '{title:$title,result:$result,message:$message,url:$url}' |
+            curl -sS -m 30 -X POST https://asafnuvio.asaf27064.workers.dev/api/gh-notify \
+              -H 'content-type: application/json' -H "x-notify-key: $KEY" --data-binary @- || true
