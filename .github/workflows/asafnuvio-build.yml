@@ -266,7 +266,7 @@ jobs:
           MESSAGE: ${{ github.event.head_commit.message }}
           URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          MESSAGE=$(printf '%s\n' "$MESSAGE" | grep -v -i '^co-authored-by:' | sed 's/^\[report-only\] *//')
+          MESSAGE=$(printf '%s\n' "$MESSAGE" | grep -v -i -E '^(co-authored-by|claude-session):' | sed 's/^\[report-only\] *//')
           case "$RESULT" in
             success) r="✅ הבנייה לבדיקה (אנדרואיד) עברה. כדי לשחרר: לבקש מ־Claude לבדוק באמולטור ולשחרר" ;;
             skipped) r="📋 דוח בלבד, לא נבנה כלום" ;;
