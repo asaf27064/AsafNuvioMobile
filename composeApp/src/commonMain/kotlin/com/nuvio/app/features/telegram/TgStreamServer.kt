@@ -49,6 +49,7 @@ object TgStreamServer {
     private const val PREFERRED_PORT = 47913
     private const val CHUNK = 512 * 1024
     private const val IDLE_CANCEL_MS = 30_000L
+    private const val IDLE_TIDY_MS = 20 * 60_000L
     private const val WAIT_STEP_MS = 400L
     private const val STALL_LIMIT_MS = 60_000L
     private const val KEY_STORAGE = "asafnuvio.telegram.stream_key"
@@ -64,6 +65,8 @@ object TgStreamServer {
     /** The newest reader of each file: an older one that is still waiting for bytes leaves (see [pump]). */
     private val generations = mutableMapOf<Int, Int>()
     @Volatile private var lastTidy = 0L
+    private var idleTidy: Job? = null
+    @Volatile private var lastRead = 0L
 
     /** Wakes readers waiting for bytes when TDLib reports progress. */
     internal fun onFileUpdate(file: JsonObject) {
@@ -167,7 +170,7 @@ object TgStreamServer {
                     val savedId = path[2].toIntOrNull()
                     if (savedId == null) status(out, 404, "Not Found")
                     else serve(currentFileId(savedId, query["c"]?.toLongOrNull(), query["m"]?.toLongOrNull()),
-                        path.getOrNull(3).orEmpty(), headers["range"], method == "HEAD", out)
+                        path.getOrNull(3).orEmpty(), headers["range"], method == "HEAD", out, query["c"]?.toLongOrNull() ?: 0L)
                 }
             }
         } catch (e: CancellationException) {
@@ -181,7 +184,7 @@ object TgStreamServer {
         }
     }
 
-    private suspend fun serve(fileId: Int, name: String, range: String?, headOnly: Boolean, out: ByteWriteChannel) {
+    private suspend fun serve(fileId: Int, name: String, range: String?, headOnly: Boolean, out: ByteWriteChannel, chatId: Long = 0L) {
         val info = TdClient.request(buildJsonObject { put("@type", "getFile"); put("file_id", fileId) })
         val size = info.long("size").takeIf { it > 0 } ?: info.long("expected_size")
         if (size <= 0) return status(out, 404, "Not Found")
@@ -215,7 +218,7 @@ object TgStreamServer {
         write(out, head)
         if (headOnly) return
 
-        beginReading(fileId)
+        beginReading(fileId, chatId)
         try {
             pump(fileId, start, end, out)
         } finally {
@@ -285,17 +288,32 @@ object TgStreamServer {
         put("synchronous", false)
     })
 
-    private fun beginReading(fileId: Int) {
-        val count = synchronized(lock) {
+    /**
+     * A new viewing (nothing read for [IDLE_TIDY_MS], say the app was closed before its idle tidy) tidies the cache,
+     * sparing the chat of the film about to play, so that film cannot be the one removed.
+     */
+    private fun beginReading(fileId: Int, chatId: Long) {
+        val now = Clock.System.now().toEpochMilliseconds()
+        val fresh = synchronized(lock) {
             idleCancels.remove(fileId)?.cancel()
-            (readers[fileId] ?: 0).plus(1).also { readers[fileId] = it }
+            idleTidy?.cancel(); idleTidy = null
+            val newViewing = readers.values.all { it <= 0 } && now - lastRead > IDLE_TIDY_MS
+            lastRead = now
+            readers[fileId] = (readers[fileId] ?: 0) + 1
+            newViewing
         }
-        if (count == 1) tidyCache()
+        if (fresh && chatId != 0L) tidyCache(spareChat = chatId)
     }
 
-    /** When nobody has read a file for a while (playback stopped), stop downloading it. */
+    /**
+     * When nobody has read a file for a while (playback stopped), stop downloading it; once nothing at all has been
+     * read for [IDLE_TIDY_MS], tidy the cache. Never while a film plays (2026-12-21): Telegram's cleanup removes any
+     * file not written for an hour once the cache is over its limit, and a 4 GB film fully downloaded early on is
+     * exactly that, so a seek after the first hour deleted the film under the player (seen on a TV box).
+     */
     private fun endReading(fileId: Int) {
         synchronized(lock) {
+            lastRead = Clock.System.now().toEpochMilliseconds()
             val left = ((readers[fileId] ?: 1) - 1).coerceAtLeast(0)
             readers[fileId] = left
             if (left > 0) return
@@ -304,14 +322,24 @@ object TgStreamServer {
                 val idle = synchronized(lock) { (readers[fileId] ?: 0) == 0 }
                 if (idle) {
                     TdClient.send(buildJsonObject { put("@type", "cancelDownloadFile"); put("file_id", fileId); put("only_if_pending", false) })
-                    synchronized(lock) { idleCancels.remove(fileId); ticks.remove(fileId) }
+                    val allIdle = synchronized(lock) {
+                        idleCancels.remove(fileId); ticks.remove(fileId)
+                        readers.values.all { it <= 0 }
+                    }
+                    if (allIdle) synchronized(lock) {
+                        idleTidy?.cancel()
+                        idleTidy = scope.launch {
+                            delay(IDLE_TIDY_MS)
+                            if (synchronized(lock) { readers.values.all { it <= 0 } }) tidyCache()
+                        }
+                    }
                 }
             }
         }
     }
 
-    /** Keeps Telegram's video cache within a third of the free space (0.5 to 3 GB), oldest files first. */
-    private fun tidyCache() {
+    /** Keeps Telegram's video cache within a third of the free space (0.5 to 3 GB), oldest files first; only when idle. */
+    private fun tidyCache(spareChat: Long = 0L) {
         val now = Clock.System.now().toEpochMilliseconds()
         if (now - lastTidy < 10 * 60_000L) return
         lastTidy = now
@@ -328,7 +356,7 @@ object TgStreamServer {
                 buildJsonObject { put("@type", "fileTypeDocument") },
             )))
             put("chat_ids", JsonArray(emptyList()))
-            put("exclude_chat_ids", JsonArray(emptyList()))
+            put("exclude_chat_ids", JsonArray(if (spareChat != 0L) listOf(kotlinx.serialization.json.JsonPrimitive(spareChat)) else emptyList()))
             put("return_deleted_file_statistics", false)
             put("chat_limit", 0)
         })
