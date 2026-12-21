@@ -67,6 +67,9 @@ object TgStreamServer {
     @Volatile private var lastTidy = 0L
     private var idleTidy: Job? = null
     @Volatile private var lastRead = 0L
+    @Volatile private var lastFileId = 0
+    /** The readers of each file that are still open (see [pump]). */
+    private val liveReaders = mutableMapOf<Int, MutableSet<Int>>()
 
     /** Wakes readers waiting for bytes when TDLib reports progress. */
     internal fun onFileUpdate(file: JsonObject) {
@@ -218,7 +221,8 @@ object TgStreamServer {
         write(out, head)
         if (headOnly) return
 
-        beginReading(fileId, chatId)
+        val onDisk = (info["local"]?.jsonObject?.get("downloaded_size").str()?.toLongOrNull() ?: 0L) > 0L
+        beginReading(fileId, chatId, onDisk)
         try {
             pump(fileId, start, end, out)
         } finally {
@@ -228,52 +232,65 @@ object TgStreamServer {
 
     private suspend fun pump(fileId: Int, start: Long, end: Long, out: ByteWriteChannel) {
         val tick = synchronized(lock) { ticks.getOrPut(fileId) { MutableStateFlow(0L) } }
-        val gen = synchronized(lock) { ((generations[fileId] ?: 0) + 1).also { generations[fileId] = it } }
+        val gen = synchronized(lock) {
+            ((generations[fileId] ?: 0) + 1).also { generations[fileId] = it; liveReaders.getOrPut(fileId) { mutableSetOf() }.add(it) }
+        }
         var file = download(fileId, start)
         var pos = start
         var reader: TgFileReader? = null
         val buffer = ByteArray(CHUNK)
-        var waitedMs = 0L
-        suspend fun waitForBytes() {
+        // Real time (2026-12-21): progress ticks wake the wait early, so counting wake-ups ended a "60 s" wait in far less.
+        var waitingSince: kotlin.time.TimeSource.Monotonic.ValueTimeMark? = null
+        var lastAsk: kotlin.time.TimeSource.Monotonic.ValueTimeMark? = null
+        suspend fun waitForBytes(askAgain: Boolean) {
+            val since = waitingSince ?: kotlin.time.TimeSource.Monotonic.markNow().also { waitingSince = it; lastAsk = it }
+            if (since.elapsedNow().inWholeMilliseconds >= STALL_LIMIT_MS) throw IllegalStateException("Telegram download stalled")
+            // TDLib may have moved to another reader's offset or stopped: ask again for ours.
+            if (askAgain && (lastAsk?.elapsedNow()?.inWholeMilliseconds ?: 0L) >= 4_000L) {
+                file = download(fileId, pos); lastAsk = kotlin.time.TimeSource.Monotonic.markNow()
+            }
             val seen = tick.value
             withTimeoutOrNull(WAIT_STEP_MS) { tick.first { it != seen } }
         }
+        suspend fun fileAgain() { file = TdClient.request(buildJsonObject { put("@type", "getFile"); put("file_id", fileId) }) }
         try {
             while (pos <= end) {
                 val ready = TdClient.request(buildJsonObject {
                     put("@type", "getFileDownloadedPrefixSize"); put("file_id", fileId); put("offset", pos)
                 }).long("size")
                 if (ready <= 0) {
-                    // A newer reader (the player seeked and opened another connection): this one's player is gone, and
-                    // asking TDLib for this offset again would pull the download away from the new one (2026-12-09).
-                    if (synchronized(lock) { generations[fileId] } != gen) throw IllegalStateException("a newer reader took over")
-                    if (waitedMs >= STALL_LIMIT_MS) throw IllegalStateException("Telegram download stalled")
-                    // TDLib may have moved to another reader's offset or stopped: ask again for ours.
-                    if (waitedMs > 0 && waitedMs % 4_000 < WAIT_STEP_MS) file = download(fileId, pos)
-                    waitForBytes()
-                    waitedMs += WAIT_STEP_MS
+                    // A newer reader that is still open (the player seeked and opened another connection): this one's
+                    // player is gone, and asking TDLib for this offset again would pull the download away from it
+                    // (2026-12-09). One that already closed (a short probe) does not count.
+                    if (synchronized(lock) { liveReaders[fileId]?.any { it > gen } == true }) throw IllegalStateException("a newer reader took over")
+                    waitForBytes(askAgain = true)
                     continue
                 }
-                waitedMs = 0
                 var r = reader
                 if (r == null) {
                     var path = file.localPath()
-                    if (path.isEmpty()) {
-                        file = TdClient.request(buildJsonObject { put("@type", "getFile"); put("file_id", fileId) })
-                        path = file.localPath()
-                    }
-                    if (path.isEmpty()) { waitForBytes(); continue }
-                    r = TgFileReader(path)
+                    if (path.isEmpty()) { fileAgain(); path = file.localPath() }
+                    r = if (path.isEmpty()) null else runCatching { TgFileReader(path) }.getOrNull()
+                    if (r == null) { fileAgain(); waitForBytes(askAgain = false); continue }
                     reader = r
                 }
                 val want = minOf(ready, end - pos + 1, CHUNK.toLong()).toInt()
                 val n = r.read(pos, buffer, want)
-                if (n <= 0) { waitForBytes(); continue }
+                if (n <= 0) {
+                    // The open file is not the one TDLib is writing any more (moved, replaced, or never opened): open it again.
+                    runCatching { r.close() }
+                    reader = null
+                    fileAgain()
+                    waitForBytes(askAgain = false)
+                    continue
+                }
+                waitingSince = null
                 out.writeFully(buffer, 0, n)
                 out.flush()
                 pos += n
             }
         } finally {
+            synchronized(lock) { liveReaders[fileId]?.remove(gen) }
             runCatching { reader?.close() }
         }
     }
@@ -292,17 +309,21 @@ object TgStreamServer {
      * A new viewing (nothing read for [IDLE_TIDY_MS], say the app was closed before its idle tidy) tidies the cache,
      * sparing the chat of the film about to play, so that film cannot be the one removed.
      */
-    private fun beginReading(fileId: Int, chatId: Long) {
+    private fun beginReading(fileId: Int, chatId: Long, onDisk: Boolean) {
         val now = Clock.System.now().toEpochMilliseconds()
-        val fresh = synchronized(lock) {
+        val tidy = synchronized(lock) {
             idleCancels.remove(fileId)?.cancel()
             idleTidy?.cancel(); idleTidy = null
             val newViewing = readers.values.all { it <= 0 } && now - lastRead > IDLE_TIDY_MS
+            val newFile = fileId != lastFileId
+            lastFileId = fileId
             lastRead = now
             readers[fileId] = (readers[fileId] ?: 0) + 1
-            newViewing
+            newViewing || newFile
         }
-        if (fresh && chatId != 0L) tidyCache(spareChat = chatId)
+        // A new film (or a new viewing) tidies too, so back-to-back films do not fill the phone. The film about to play
+        // is spared by its chat when part of it is already on disk; one not downloaded yet has nothing to lose.
+        if (tidy) tidyCache(spareChat = if (onDisk) chatId else 0L)
     }
 
     /**
@@ -330,7 +351,9 @@ object TgStreamServer {
                         idleTidy?.cancel()
                         idleTidy = scope.launch {
                             delay(IDLE_TIDY_MS)
-                            if (synchronized(lock) { readers.values.all { it <= 0 } }) tidyCache()
+                            // Checked again when it fires: a reader that began and ended meanwhile must not count as idle.
+                            if (synchronized(lock) { readers.values.all { it <= 0 } } &&
+                                Clock.System.now().toEpochMilliseconds() - lastRead >= IDLE_TIDY_MS) tidyCache()
                         }
                     }
                 }
