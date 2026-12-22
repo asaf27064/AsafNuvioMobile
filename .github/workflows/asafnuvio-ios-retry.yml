@@ -1,0 +1,66 @@
+name: AsafNuvio iPhone retry
+
+# The iPhone build needs GitHub's macos-26 machines, and when GitHub has none free the job is cancelled after about
+# 15 minutes ("not acquired by Runner ... capacity constraints"), so a release goes out with Android only.
+# Asaf (2026-12-22): retry it automatically. Every 3 hours, while the newest release has no iPhone file:
+#   - the release's build run still lacks a finished iPhone job -> its failed jobs run again;
+#   - its iPhone job has finished -> the IPA is attached to the release (also as AsafNuvio.ipa, the file the site's
+#     /phoneapp/ipa link points to) and Asaf gets a message.
+# Once the newest release has the file, every run does nothing.
+
+on:
+  schedule:
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Retry the iPhone build, or attach its file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          KEY: ${{ secrets.GH_NOTIFY_KEY }}
+        run: |
+          set -euo pipefail
+          tag=$(gh release list -R "$REPO" --limit 1 --json tagName -q '.[0].tagName')
+          if [ -z "$tag" ]; then echo "No release."; exit 0; fi
+          if gh release view "$tag" -R "$REPO" --json assets -q '.assets[].name' | grep -qx 'AsafNuvio.ipa'; then
+            echo "$tag already has the iPhone file."; exit 0
+          fi
+          name="${tag#v}"
+          sha=$(gh api "repos/$REPO/commits/$tag" -q .sha)
+          # The run that published this release: a manual run of the build on that commit whose release job ran.
+          run=""
+          for id in $(gh run list -R "$REPO" --workflow asafnuvio-build.yml --event workflow_dispatch --limit 30 \
+                        --json databaseId,headSha -q ".[] | select(.headSha == \"$sha\") | .databaseId"); do
+            if gh run view "$id" -R "$REPO" --json jobs -q '.jobs[] | select(.name == "release") | .conclusion' | grep -qvx 'skipped'; then
+              run="$id"; break
+            fi
+          done
+          if [ -z "$run" ]; then echo "No release run found for $tag."; exit 0; fi
+          status=$(gh run view "$run" -R "$REPO" --json status -q .status)
+          if [ "$status" != "completed" ]; then echo "Run $run is still going ($status)."; exit 0; fi
+          ios=$(gh run view "$run" -R "$REPO" --json jobs -q '.jobs[] | select(.name == "ios") | .conclusion')
+          if [ "$ios" = "success" ]; then
+            mkdir -p ipa
+            gh run download "$run" -R "$REPO" -n ios -D ipa
+            file=$(ls ipa/*.ipa | head -1)
+            cp "$file" ipa/AsafNuvio.ipa
+            gh release upload "$tag" "$file" ipa/AsafNuvio.ipa -R "$REPO" --clobber
+            echo "Attached the iPhone file to $tag."
+            url="https://github.com/$REPO/releases/tag/$tag"
+            jq -n --arg title "AsafNuvio לאייפון" --arg result "📱 גרסת האייפון ${name} יצאה" \
+              --arg message "הקובץ לאייפון נבנה וצורף לגרסה, והאתר כבר מציע אותו" --arg url "$url" \
+              '{title:$title,result:$result,message:$message,url:$url}' |
+              curl -sS -m 30 -X POST https://asafnuvio.asaf27064.workers.dev/api/gh-notify \
+                -H 'content-type: application/json' -H "x-notify-key: $KEY" --data-binary @- || true
+          else
+            echo "The iPhone job of run $run ended '$ios': running it again."
+            gh run rerun "$run" -R "$REPO" --failed
+          fi

@@ -248,6 +248,11 @@ jobs:
             ipa=$(ls out/ios/*.ipa | head -1); cp "$ipa" out/AsafNuvio.ipa
             files+=(out/ios/*.ipa out/AsafNuvio.ipa)
           else echo "No iPhone file in this build."; fi
+          # A run again (the iPhone job retried) finds its release made: the files join it instead of failing.
+          if gh release view "v${name}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "v${name}" "${files[@]}" --repo "${GITHUB_REPOSITORY}" --clobber
+            exit 0
+          fi
           # The in-app update screen shows these notes: Hebrew only (credits live in the repo and the About screen).
           gh release create "v${name}" "${files[@]}" --repo "${GITHUB_REPOSITORY}" \
             --title "AsafNuvio ${name}" --latest \
