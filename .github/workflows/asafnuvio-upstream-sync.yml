@@ -1,12 +1,13 @@
 # AsafNuvio (phone and iPhone): every morning, a pull request with what is new upstream into `asafnuvio`, the line the
-# app is built from. Two sources (Asaf, 2026-12-06 / 2026-12-07):
+# app is built from. One source (Asaf, 2026-12-07):
 #   - NuvioMobile-Enhanced (luqmanfadlli, branch enhanced): the app's base since 2026-12-07, as Arc is for the TV app;
-#   - the official Nuvio (NuvioMedia/NuvioMobile, cmp-rewrite), which Enhanced follows closely.
+#   - (the official Nuvio was a second source until 2026-12-22: GitHub may not let this workflow open pull requests,
+#     and the daily cloud check brings the official app's changes through Enhanced and small fixes. Asaf: remove it.)
 # Merging is a decision; a conflict is resolved in that pull request.
 #
 # Each pull request comes straight from the other repository (both are in this fork's network), so nothing is pushed
 # here (GitHub's own token may not push a branch that changes workflow files). Once open, it follows that branch.
-name: Upstream sync (Enhanced and official Nuvio)
+name: Upstream sync (Enhanced)
 
 on:
   schedule:
@@ -28,10 +29,6 @@ jobs:
             owner: luqmanfadlli
             url: https://github.com/luqmanfadlli/NuvioMobile-Enhanced.git
             branch: enhanced
-          - name: Official Nuvio
-            owner: NuvioMedia
-            url: https://github.com/NuvioMedia/NuvioMobile.git
-            branch: cmp-rewrite
     steps:
       - uses: actions/checkout@v4
         with:
