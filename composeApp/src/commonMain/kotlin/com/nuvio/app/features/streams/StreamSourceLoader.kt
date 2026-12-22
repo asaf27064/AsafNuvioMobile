@@ -74,6 +74,7 @@ internal object StreamSourceLoader {
         val serverSources = ServerStreams.sources(type, videoId, season, episode, forceRefresh)
         val preferredGroupIds = serverSources.filter { it.preferred }.mapTo(mutableSetOf()) { it.addonId }
         val installedAddons = if (isNativeServerRequest) emptyList() else AddonRepository.uiState.value.addons.enabledAddons()
+            .let { list -> com.nuvio.app.features.asafnuvio.SiteStreamRows.withoutSpareBackup(list) { it.manifestUrl } } // AsafNuvio: no second copy of the site's sources
         val pluginScrapers = if (AppFeaturePolicy.pluginsEnabled && !isNativeServerRequest) {
             PluginRepository.getEnabledScrapersForType(type)
         } else {
