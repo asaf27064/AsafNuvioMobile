@@ -1304,8 +1304,8 @@
     <string name="settings_appearance_custom_font_default">גופן ברירת המחדל</string>
     <string name="settings_appearance_custom_font_add">הוספת גופן</string>
     <string name="settings_appearance_custom_font_remove">הסרת הגופן</string>
-    <string name="settings_appearance_custom_font_hint">בחירת קובץ ‎.ttf או ‎.otf, עד 10 MB. הגופן משמש את כל האפליקציה ונשאר במכשיר הזה.</string>
-    <string name="settings_appearance_custom_font_error">לא ניתן היה להוסיף את הגופן. יש לבחור קובץ ‎.ttf או ‎.otf תקין, עד 10 MB.</string>
+    <string name="settings_appearance_custom_font_hint">בחירת קובץ TTF או OTF, עד 10 MB. הגופן משמש את כל האפליקציה ונשאר במכשיר הזה.</string>
+    <string name="settings_appearance_custom_font_error">לא ניתן היה להוסיף את הגופן. יש לבחור קובץ TTF או OTF תקין, עד 10 MB.</string>
     <string name="player_disc_titles_count">כותרים בדיסק (%1$d)</string>
     <string name="player_disc_title_feature">ראשי · %1$s</string>
     <string name="player_disc_title_extra">תוספת · %1$s</string>
