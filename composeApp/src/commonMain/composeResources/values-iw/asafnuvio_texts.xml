@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- AsafNuvio: Hebrew for texts that come without it. tools/asafnuvio_texts.py drops each one here once the base project has its own. -->
+<!-- AsafNuvio: Hebrew for texts that come without it. scripts/asafnuvio_texts.py drops each one here once the base project has its own. -->
 <resources>
     <string name="audio_sync_setting_title">סנכרון כתוביות לשמע</string>
     <string name="audio_sync_setting_description">מיישר את הכתוביות לדיאלוג כשהסנכרון האוטומטי אינו מוצא התאמה אמינה.</string>
