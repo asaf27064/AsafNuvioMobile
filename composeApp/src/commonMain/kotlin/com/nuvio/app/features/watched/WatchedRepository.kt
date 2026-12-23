@@ -895,7 +895,11 @@ object WatchedRepository {
         }
     }
 
-    private fun unmarkWatched(items: Collection<WatchedItem>, syncRemote: Boolean) {
+    private fun unmarkWatched(
+        items: Collection<WatchedItem>,
+        syncRemote: Boolean,
+        trackerHistorySync: WatchedTrackerHistorySync = WatchedTrackerHistorySync.Mirror,
+    ) {
         ensureLoaded()
         if (items.isEmpty()) return
         val source = activeSource
@@ -937,13 +941,13 @@ object WatchedRepository {
         if (removedItems.isNotEmpty()) {
             publish()
             persist()
-            if (syncRemote) pushDeleteToServer(items = removedItems, source = source)
+            if (syncRemote) pushDeleteToServer(items = removedItems, source = source, trackerHistorySync = trackerHistorySync)
         } else if (source.providerId != null) {
             if (removedExtraKeys) {
                 publish()
                 persist()
             }
-            if (syncRemote) pushDeleteToServer(items = items.toList(), source = source)
+            if (syncRemote) pushDeleteToServer(items = items.toList(), source = source, trackerHistorySync = trackerHistorySync)
         }
     }
 
@@ -997,7 +1001,11 @@ object WatchedRepository {
                 markWatched(items = listOf(seriesWatchedItem), trackerHistorySync = WatchedTrackerHistorySync.Mirror)
             }
         } else if (hasSeriesWatchedMarker) {
-            unmarkWatched(items = listOf(seriesWatchedItem), syncRemote = true)
+            unmarkWatched(
+                items = listOf(seriesWatchedItem),
+                syncRemote = true,
+                trackerHistorySync = WatchedTrackerHistorySync.Skip,
+            )
         }
     }
 
@@ -1131,9 +1139,10 @@ object WatchedRepository {
     private fun pushDeleteToServer(
         items: Collection<WatchedItem>,
         source: WatchProgressSource,
+        trackerHistorySync: WatchedTrackerHistorySync,
     ) {
         val profileId = currentProfileId
-        ServerWatched.mirror(items, played = false)
+        if (trackerHistorySync == WatchedTrackerHistorySync.Mirror) ServerWatched.mirror(items, played = false)
         accountScopeSnapshot().launch {
             runCatching {
                 if (items.isEmpty()) return@runCatching
@@ -1141,6 +1150,7 @@ object WatchedRepository {
                     profileId = profileId,
                     items = items,
                     source = source,
+                    trackerHistorySync = trackerHistorySync,
                 )
             }.onFailure { e ->
                 log.e(e) { "Failed to push watched item delete" }
@@ -1371,6 +1381,7 @@ object WatchedRepository {
         profileId: Int,
         items: Collection<WatchedItem>,
         source: WatchProgressSource,
+        trackerHistorySync: WatchedTrackerHistorySync,
     ) {
         val (serverItems, items) = items.partition(ServerWatched::isServerItem)
         ServerWatched.apply(serverItems, played = false)
@@ -1383,6 +1394,7 @@ object WatchedRepository {
         } catch (error: Throwable) {
             log.e(error) { "Failed to delete watched items from Nuvio Sync" }
         }
+        if (trackerHistorySync == WatchedTrackerHistorySync.Skip) return
 
         TrackingProviderRegistry.connectedWatchedProviders().forEach { provider ->
             try {
