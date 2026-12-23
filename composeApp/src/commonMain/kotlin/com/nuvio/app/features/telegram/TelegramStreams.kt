@@ -77,10 +77,10 @@ internal object TelegramStreams {
         }
         val (found, tagged) = withTimeoutOrNull(SEARCH_BUDGET_MS) {
             coroutineScope {
-                val byName = title.queries.flatMap { q -> FILTERS.map { f -> async { runCatching { searchAll(q, f, if (series) 2 else 1) }.getOrDefault(emptyList()) } } }
-                val byTag = ids.map { id -> async { runCatching { taggedVideos(id) }.getOrDefault(emptyList()) } }
+                val byName = title.queries.flatMap { q -> FILTERS.map { f -> async { bounded { searchAll(q, f, if (series) 2 else 1) } } } }
+                val byTag = ids.map { id -> async { bounded { taggedVideos(id) } } }
                 // The local index (TgIndex): videos Telegram's search does not find by their words.
-                val byIndex = async { runCatching { fromIndex(title, series, s, e) }.getOrDefault(emptyList()) }
+                val byIndex = async { bounded { fromIndex(title, series, s, e) } }
                 (byIndex.await() + byName.awaitAll().flatten()) to byTag.awaitAll().flatten()
             }
         } ?: (emptyList<JsonObject>() to emptyList())
@@ -96,6 +96,10 @@ internal object TelegramStreams {
     }
 
     private fun parentOf(videoId: String): String = videoId.split(':').let { if (it[0] == "tmdb") it.take(2).joinToString(":") else it[0] }
+
+    /** One search of the several: given up before the whole budget ends, so a slow one never throws away what the others found. */
+    private suspend fun bounded(search: suspend () -> List<JsonObject>): List<JsonObject> =
+        withTimeoutOrNull(SEARCH_BUDGET_MS - 2_000L) { runCatching { search() }.getOrDefault(emptyList()) } ?: emptyList()
 
     /** Videos a "/tag <id>" reply points to (the reply's text names exactly [id]). */
     private suspend fun taggedVideos(id: String): List<JsonObject> {

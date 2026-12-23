@@ -91,6 +91,7 @@ fun SubtitleModal(
     supportsAssStyleCustomization: Boolean = false,
 ) {
     val asafNuvioScope = androidx.compose.runtime.rememberCoroutineScope() // AsafNuvio: the AI tap
+    val asafNuvioPick = androidx.compose.runtime.remember { intArrayOf(0) } // the newest pick wins
     val effectiveSelectedAddonSubtitle = selectedAddonSubtitle
         ?: addonSubtitles.findSelectedAddon(selectedAddonSubtitleId)
     val playbackLanguageKey = selectedSubtitleLanguageKey(
@@ -276,6 +277,7 @@ fun SubtitleModal(
                                                 ?.let { addon -> { onAddonSubtitleLongPress(addon.subtitle) } },
                                             onClick = {
                                                 pendingOptionId = option.id
+                                                val pick = ++asafNuvioPick[0]
                                                 when (option) {
                                                     is SubtitleSelectionOption.BuiltIn -> {
                                                         onBuiltInTrackSelected(option.track.index)
@@ -284,9 +286,10 @@ fun SubtitleModal(
                                                     is SubtitleSelectionOption.Addon -> {
                                                         // AsafNuvio: a tapped AI row tells the site about the tap first (no second pick).
                                                         if (AsafNuvioSubs.isAiRow(option.subtitle.url)) {
-                                                            asafNuvioScope.launch {
+                                                            // Not cancelled when the sheet closes meanwhile: the pick would be lost.
+                                                            asafNuvioScope.launch(kotlinx.coroutines.NonCancellable) {
                                                                 AsafNuvioSubs.tapped(option.subtitle.url)
-                                                                onAddonSubtitleSelected(option.subtitle)
+                                                                if (asafNuvioPick[0] == pick) onAddonSubtitleSelected(option.subtitle)
                                                             }
                                                         } else {
                                                             onAddonSubtitleSelected(option.subtitle)

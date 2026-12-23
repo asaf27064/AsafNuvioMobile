@@ -113,8 +113,11 @@ internal fun PlayerScreenRuntime.AsafNuvioSubtitleNotices(modifier: Modifier = M
         if (!AsafNuvioSubs.isNewAiRow(sub.url)) return@LaunchedEffect
         var shownPct = -1
         var reloadedAt = 0
+        var misses = 0 // one lost answer (a network hiccup) must not end the follow-up: the finished translation would never load
         repeat(240) { // an hour at most
             val s = AsafNuvioSubs.status(sub.url)
+            if (s == null && ++misses <= 4) { delay(15_000); return@repeat }
+            if (s != null) misses = 0
             when (s?.status) {
                 "queued" -> aiText = getString(Res.string.asafnuvio_ai_queued)
                 "running" -> {

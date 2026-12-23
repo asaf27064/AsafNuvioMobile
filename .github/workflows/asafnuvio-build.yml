@@ -59,6 +59,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      # Our name and our Hebrew over the base project's texts (safe to repeat; drops a text of ours the base has now).
+      - name: Names and Hebrew
+        run: python3 tools/asafnuvio_texts.py
+
       - uses: gradle/actions/setup-gradle@v4
       - name: Secrets and version into place
         run: |
@@ -154,6 +158,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      # Our name and our Hebrew over the base project's texts (safe to repeat; drops a text of ours the base has now).
+      - name: Names and Hebrew
+        run: python3 tools/asafnuvio_texts.py
+
       - uses: gradle/actions/setup-gradle@v4
       - name: Newest Xcode on the machine
         run: |

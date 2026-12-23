@@ -146,7 +146,8 @@ object TdClient {
                     continue
                 }
                 val client = obj["@client_id"].str()?.toIntOrNull()
-                when (obj.type()) {
+                // An answer in a shape never seen must not end this loop: Telegram, and the app with it, would stop.
+                runCatching { when (obj.type()) {
                     "updateAuthorizationState" -> if (client != null) obj["authorization_state"]?.jsonObject?.let { onAuthorizationState(client, it) }
                     "updateFile" -> obj["file"]?.jsonObject?.let(TgStreamServer::onFileUpdate)
                     "updateChatFolders" -> client?.let { c -> synchronized(lock) { profileOfClient[c] } }?.let { p ->
@@ -158,7 +159,7 @@ object TdClient {
                         }
                         synchronized(lock) { foldersOf[p] = folders }
                     }
-                }
+                } }.onFailure { log.w { "update ${obj.type()} not read: ${it::class.simpleName}" } }
                 _updates.tryEmit(obj)
             }
         }
