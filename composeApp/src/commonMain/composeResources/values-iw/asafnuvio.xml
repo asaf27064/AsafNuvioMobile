@@ -43,4 +43,13 @@
     <string name="asafnuvio_tg_later">אחר כך</string>
     <string name="asafnuvio_tg_first_done">טלגרם מחובר. כדי להוסיף קבוצות כשורות בבית: הגדרות, טלגרם</string>
     <string name="asafnuvio_tg_settings_connected">מחובר. קבוצות, ערוצים ושורות בבית</string>
+    <string name="asafnuvio_tg_slow">עדיין אין תשובה מטלגרם. כדאי לבדוק שהאינטרנט עובד, ושאין סינון אתרים או VPN שחוסם את טלגרם.</string>
+    <string name="asafnuvio_tg_retry">ניסיון נוסף</string>
+    <string name="asafnuvio_tg_err_phone">המספר לא תקין. כותבים אותו עם הקידומת, למשל 0501234567.</string>
+    <string name="asafnuvio_tg_err_banned">טלגרם חסם את המספר הזה. אפשר לברר את זה רק באפליקציית טלגרם.</string>
+    <string name="asafnuvio_tg_err_code">הקוד לא נכון. בדקו אותו ונסו שוב.</string>
+    <string name="asafnuvio_tg_err_code_expired">הקוד כבר לא בתוקף. לחצו על "התחלה מחדש" כדי לקבל קוד חדש.</string>
+    <string name="asafnuvio_tg_err_password">הסיסמה לא נכונה. זו סיסמת האימות הדו-שלבי שנקבעה בטלגרם, לא הקוד שנשלח.</string>
+    <string name="asafnuvio_tg_err_wait">היו יותר מדי ניסיונות. אפשר לנסות שוב בעוד %1$d דק׳.</string>
+    <string name="asafnuvio_tg_err_other">טלגרם לא אישר את החיבור (%1$s).</string>
 </resources>

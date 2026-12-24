@@ -76,6 +76,8 @@ internal actual object TgPlatform {
         (attributes?.get(NSFileSystemFreeSize) as? NSNumber)?.longLongValue ?: 0L
     }.getOrDefault(0L)
 
+    actual fun memory(): TgMemory? = null
+
     actual fun deviceModel(): String = UIDevice.currentDevice.model
 
     actual fun systemVersion(): String = "iOS ${UIDevice.currentDevice.systemVersion}"

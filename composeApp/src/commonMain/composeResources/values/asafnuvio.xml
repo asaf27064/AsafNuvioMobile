@@ -42,4 +42,13 @@
     <string name="asafnuvio_tg_later">Later</string>
     <string name="asafnuvio_tg_first_done">Telegram connected. To add groups as rows on Home: Settings, Telegram</string>
     <string name="asafnuvio_tg_settings_connected">Connected. Groups, channels and rows on Home</string>
+    <string name="asafnuvio_tg_slow">No answer from Telegram yet. Check that the internet works and that no web filter or VPN blocks Telegram.</string>
+    <string name="asafnuvio_tg_retry">Try again</string>
+    <string name="asafnuvio_tg_err_phone">This number is not valid. Write it with its country code, for example +972501234567.</string>
+    <string name="asafnuvio_tg_err_banned">Telegram blocked this number. Only the Telegram app can tell why.</string>
+    <string name="asafnuvio_tg_err_code">Wrong code. Check it and try again.</string>
+    <string name="asafnuvio_tg_err_code_expired">This code has expired. Start over to get a new one.</string>
+    <string name="asafnuvio_tg_err_password">Wrong password. This is the two-step verification password set in Telegram, not the code it sent.</string>
+    <string name="asafnuvio_tg_err_wait">Too many attempts. Try again in %1$d min.</string>
+    <string name="asafnuvio_tg_err_other">Telegram did not accept the sign-in (%1$s).</string>
 </resources>

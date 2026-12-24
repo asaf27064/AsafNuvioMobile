@@ -44,6 +44,7 @@ sealed class TgAuth {
     data object NeedName : TgAuth()                          // a new Telegram account: its name
     data object Blocked : TgAuth()                           // a step only Telegram's own app can do (e-mail, Premium)
     data class Ready(val name: String) : TgAuth()
+    data class Error(val message: String) : TgAuth()         // TDLib refused to start: said, not "connecting" forever
 }
 
 class TdException(val code: Int, message: String) : Exception(message)
@@ -67,6 +68,9 @@ object TdClient {
     private val nextExtra = atomic(1L)
     @Volatile private var receiving = false
     @Volatile private var profile = 0
+    /** TDLib's own word on the way to Telegram's servers ("connectionStateReady"...), for a sign-in that does not move. */
+    @Volatile var connection: String = ""
+        private set
 
     private val _auth = MutableStateFlow<TgAuth>(if (available()) TgAuth.Idle else TgAuth.Unavailable)
     val auth: StateFlow<TgAuth> = _auth.asStateFlow()
@@ -109,7 +113,7 @@ object TdClient {
         if (!hasSession()) return false
         start()
         val settled = withTimeoutOrNull(timeoutMs) {
-            auth.first { it is TgAuth.Ready || it == TgAuth.NeedPhone || it is TgAuth.Qr || it is TgAuth.Code || it is TgAuth.Password }
+            auth.first { it is TgAuth.Ready || it == TgAuth.NeedPhone || it is TgAuth.Qr || it is TgAuth.Code || it is TgAuth.Password || it is TgAuth.Error }
         }
         return settled is TgAuth.Ready
     }
@@ -149,6 +153,7 @@ object TdClient {
                 // An answer in a shape never seen must not end this loop: Telegram, and the app with it, would stop.
                 runCatching { when (obj.type()) {
                     "updateAuthorizationState" -> if (client != null) obj["authorization_state"]?.jsonObject?.let { onAuthorizationState(client, it) }
+                    "updateConnectionState" -> if (client != null && client == clientId()) connection = obj["state"]?.jsonObject?.type().orEmpty()
                     "updateFile" -> obj["file"]?.jsonObject?.let(TgStreamServer::onFileUpdate)
                     "updateChatFolders" -> client?.let { c -> synchronized(lock) { profileOfClient[c] } }?.let { p ->
                         val folders = (obj["chat_folders"] as? JsonArray).orEmpty().mapNotNull { f ->
@@ -173,7 +178,17 @@ object TdClient {
     private fun onAuthorizationState(client: Int, state: JsonObject) {
         val p = synchronized(lock) { profileOfClient[client] } ?: return
         when (state.type()) {
-            "authorizationStateWaitTdlibParameters" -> TdJson.send(client, tdlibParameters(p).toString())
+            "authorizationStateWaitTdlibParameters" -> scope.launch {
+                try {
+                    requestOn(client, tdlibParameters(p))
+                } catch (e: TdException) {
+                    if (synchronized(lock) { profileOfClient[client] } != p) return@launch
+                    TgLive.report("signin_error", mapOf("step" to "parameters", "error" to "${e.code} ${e.message}"))
+                    setAuth(p, TgAuth.Error(e.message.orEmpty()))
+                } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+                    // No answer yet: the sheet says so by itself.
+                }
+            }
             "authorizationStateWaitPhoneNumber" -> setAuth(p, TgAuth.NeedPhone)
             "authorizationStateWaitOtherDeviceConfirmation" -> setAuth(p, TgAuth.Qr(state["link"].str().orEmpty()))
             "authorizationStateWaitCode" -> {
@@ -283,6 +298,23 @@ object TdClient {
 
     suspend fun submitName(first: String, last: String) {
         request(buildJsonObject { put("@type", "registerUser"); put("first_name", first); put("last_name", last) })
+    }
+
+    /** The sign-in step on screen, by a name of its own (class names are shortened in a release). */
+    internal fun step(): String = when (auth.value) {
+        is TgAuth.Code -> "code"
+        is TgAuth.Password -> "password"
+        is TgAuth.Error -> "error"
+        is TgAuth.Qr -> "qr"
+        TgAuth.NeedPhone -> "phone"
+        TgAuth.NeedName -> "name"
+        else -> "start"
+    }
+
+    /** A new attempt after an error or a long silence: closes the client (never signs out); [start] opens a new one. */
+    fun retry() {
+        val id = clientId()
+        if (id < 0) start() else TdJson.send(id, buildJsonObject { put("@type", "close") }.toString())
     }
 
     /** Back from the code or password step to the start. */

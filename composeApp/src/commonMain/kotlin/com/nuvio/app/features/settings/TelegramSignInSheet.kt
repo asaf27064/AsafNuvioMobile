@@ -31,10 +31,14 @@ import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.servers.ServerConnection
 import com.nuvio.app.features.servers.ServerRepository
 import com.nuvio.app.features.telegram.TdClient
+import com.nuvio.app.features.telegram.TdException
 import com.nuvio.app.features.telegram.TelegramServerProvider
 import com.nuvio.app.features.telegram.TgAuth
+import com.nuvio.app.features.telegram.TgLive
 import com.nuvio.app.features.telegram.TgPlatform
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.asafnuvio_tg_blocked
@@ -43,6 +47,15 @@ import nuvio.composeapp.generated.resources.asafnuvio_tg_code_by_sms
 import nuvio.composeapp.generated.resources.asafnuvio_tg_code_in_app
 import nuvio.composeapp.generated.resources.asafnuvio_tg_confirm_in_app
 import nuvio.composeapp.generated.resources.asafnuvio_tg_continue
+import nuvio.composeapp.generated.resources.asafnuvio_tg_err_banned
+import nuvio.composeapp.generated.resources.asafnuvio_tg_err_code
+import nuvio.composeapp.generated.resources.asafnuvio_tg_err_code_expired
+import nuvio.composeapp.generated.resources.asafnuvio_tg_err_other
+import nuvio.composeapp.generated.resources.asafnuvio_tg_err_password
+import nuvio.composeapp.generated.resources.asafnuvio_tg_err_phone
+import nuvio.composeapp.generated.resources.asafnuvio_tg_err_wait
+import nuvio.composeapp.generated.resources.asafnuvio_tg_retry
+import nuvio.composeapp.generated.resources.asafnuvio_tg_slow
 import nuvio.composeapp.generated.resources.asafnuvio_tg_first_name
 import nuvio.composeapp.generated.resources.asafnuvio_tg_last_name
 import nuvio.composeapp.generated.resources.asafnuvio_tg_new_account
@@ -100,10 +113,14 @@ internal fun TelegramSignInSheet(
         scope.launch {
             try {
                 block()
+            } catch (_: TimeoutCancellationException) {
+                error = "" // no answer at all: said in words (before, the button only came back and nothing was written)
+                TgLive.report("signin_slow", mapOf("connection" to TdClient.connection, "at" to TdClient.step()))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                error = failure.message
+                error = failure.message.orEmpty()
+                if (failure is TdException) TgLive.report("signin_error", mapOf("step" to TdClient.step(), "error" to "${failure.code} ${failure.message}"))
             } finally {
                 busy = false
             }
@@ -116,6 +133,17 @@ internal fun TelegramSignInSheet(
             is TgAuth.Qr -> if (wantApp && a.link.isNotBlank()) appFailed = !TgPlatform.openLink(a.link)
             else -> Unit
         }
+    }
+    // Waiting for Telegram for long (no internet, a filter or a VPN that blocks it): say so and offer another try.
+    val waiting = auth == TgAuth.Starting || auth == TgAuth.Idle
+    var attempt by remember { mutableStateOf(0) }
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(waiting, attempt) {
+        slow = false
+        if (!waiting) return@LaunchedEffect
+        delay(15_000)
+        slow = true
+        TgLive.report("signin_slow", mapOf("connection" to TdClient.connection, "at" to "start"))
     }
     // Signed in: save the connection once. Keyed on "signed in" itself, not on the state: Ready("") turns into
     // Ready(name) a moment later, and keying on the state cancelled the save half-way and never retried it (the sheet
@@ -240,10 +268,20 @@ internal fun TelegramSignInSheet(
                         SignInStatusLine(stringResource(Res.string.asafnuvio_tg_blocked), error = true)
                         SignInTextButton(stringResource(Res.string.asafnuvio_tg_start_over)) { TdClient.restartSignIn() }
                     }
-                    is TgAuth.Ready, TgAuth.Idle, TgAuth.Starting -> SignInStatusLine(stringResource(Res.string.asafnuvio_tg_starting), loading = true)
+                    is TgAuth.Error -> {
+                        SignInStatusLine(tgErrorText(a.message), error = true)
+                        SignInTextButton(stringResource(Res.string.asafnuvio_tg_retry)) { TdClient.retry() }
+                    }
+                    is TgAuth.Ready, TgAuth.Idle, TgAuth.Starting -> {
+                        SignInStatusLine(stringResource(Res.string.asafnuvio_tg_starting), loading = true)
+                        if (slow && waiting) {
+                            SignInStatusLine(stringResource(Res.string.asafnuvio_tg_slow))
+                            SignInTextButton(stringResource(Res.string.asafnuvio_tg_retry)) { attempt++; TdClient.retry() }
+                        }
+                    }
                 }
             }
-            SignInErrorText(error)
+            SignInErrorText(error?.let { tgErrorText(it) })
             if (firstRun) {
                 Spacer(modifier = Modifier.height(NuvioTokens.Space.s8))
                 SignInTextButton(stringResource(Res.string.asafnuvio_tg_later), enabled = !busy) {
@@ -251,6 +289,23 @@ internal fun TelegramSignInSheet(
                 }
             }
         }
+    }
+}
+
+/** Telegram's refusal in words; [message] is TDLib's (a code such as PHONE_CODE_INVALID), empty when none came. */
+@Composable
+private fun tgErrorText(message: String): String {
+    val wait = Regex("""retry after (\d+)|FLOOD_WAIT_(\d+)""", RegexOption.IGNORE_CASE).find(message)
+        ?.groupValues?.drop(1)?.firstNotNullOfOrNull { it.toLongOrNull() }
+    return when {
+        message.isBlank() -> stringResource(Res.string.asafnuvio_tg_slow)
+        "PHONE_NUMBER_INVALID" in message -> stringResource(Res.string.asafnuvio_tg_err_phone)
+        "PHONE_NUMBER_BANNED" in message -> stringResource(Res.string.asafnuvio_tg_err_banned)
+        "PHONE_CODE_INVALID" in message || "PHONE_CODE_EMPTY" in message -> stringResource(Res.string.asafnuvio_tg_err_code)
+        "PHONE_CODE_EXPIRED" in message -> stringResource(Res.string.asafnuvio_tg_err_code_expired)
+        "PASSWORD_HASH_INVALID" in message -> stringResource(Res.string.asafnuvio_tg_err_password)
+        wait != null -> stringResource(Res.string.asafnuvio_tg_err_wait, ((wait + 59) / 60).toInt())
+        else -> stringResource(Res.string.asafnuvio_tg_err_other, message)
     }
 }
 

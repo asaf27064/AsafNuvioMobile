@@ -49,6 +49,12 @@ internal actual object TgPlatform {
 
     actual fun freeCacheBytes(): Long = runCatching { appContext.cacheDir.usableSpace }.getOrDefault(0L)
 
+    actual fun memory(): TgMemory? = runCatching {
+        val info = android.app.ActivityManager.MemoryInfo()
+        (appContext.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(info)
+        TgMemory(android.os.Debug.getNativeHeapAllocatedSize(), info.totalMem, info.availMem, info.threshold)
+    }.getOrNull()
+
     actual fun deviceModel(): String = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
 
     actual fun systemVersion(): String = "Android ${Build.VERSION.RELEASE}"

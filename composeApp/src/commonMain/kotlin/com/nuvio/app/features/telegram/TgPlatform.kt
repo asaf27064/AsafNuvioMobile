@@ -28,12 +28,17 @@ internal expect object TgPlatform {
     fun writeText(path: String, text: String): Boolean
     fun deleteFile(path: String)
     fun freeCacheBytes(): Long
+    /** What the app's native heap and the device's memory look like now; null where it is not known (iPhone). */
+    fun memory(): TgMemory?
     fun deviceModel(): String
     fun systemVersion(): String
     fun appVersion(): String
     /** Opens a link in the app that handles it (the Telegram app for tg:// links); false when nothing could. */
     fun openLink(url: String): Boolean
 }
+
+/** In bytes; [low] is the free memory at which the system starts closing apps. */
+internal class TgMemory(val nativeHeap: Long, val total: Long, val available: Long, val low: Long)
 
 /** Random-access reads of a file TDLib is downloading. */
 internal expect class TgFileReader(path: String) {
