@@ -320,7 +320,8 @@ internal fun PlayerScreenRuntime.switchToP2pSourceStream(stream: StreamItem) {
     activeSubtitleExtras = SubtitleRequestExtras.from(stream.behaviorHints)
     currentStreamFilename = stream.behaviorHints.filename
     currentStreamInfoHash = stream.infoHash
-    if (!leavingPlaceholder) {
+    // Before the initial seek the snapshot is still at 0, so the pending resume position is kept.
+    if (!leavingPlaceholder && initialSeekApplied) {
         activeInitialPositionMs = currentPositionMs
         activeInitialProgressFraction = null
     }
@@ -526,7 +527,8 @@ internal fun PlayerScreenRuntime.switchToSource(
     activeSubtitleExtras = SubtitleRequestExtras.from(stream.behaviorHints, url)
     currentStreamFilename = stream.behaviorHints.filename
     currentStreamInfoHash = stream.infoHash
-    if (!leavingPlaceholder) {
+    // Before the initial seek the snapshot is still at 0, so the pending resume position is kept.
+    if (!leavingPlaceholder && initialSeekApplied) {
         activeInitialPositionMs = currentPositionMs
         activeInitialProgressFraction = null
     }
