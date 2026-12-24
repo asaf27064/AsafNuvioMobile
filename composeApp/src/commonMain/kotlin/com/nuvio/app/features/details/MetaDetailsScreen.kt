@@ -1399,7 +1399,10 @@ fun MetaDetailsScreen(
                                                     comments = comments + newComments
                                                     commentsCurrentPage = result.currentPage
                                                     commentsPageCount = result.pageCount
-                                                } catch (_: Exception) { }
+                                                } catch (_: Exception) {
+                                                    // The row asks again while more pages are left, so stop here.
+                                                    commentsPageCount = commentsCurrentPage
+                                                }
                                                 isCommentsLoadingMore = false
                                             }
                                         },
