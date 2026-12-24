@@ -1831,7 +1831,11 @@ fun MetaDetailsScreen(
                                     if (nextIndex < comments.size) {
                                         selectedComment = comments[nextIndex]
                                     }
-                                    if (nextIndex >= comments.size - 3 && commentsCurrentPage < commentsPageCount) {
+                                    if (
+                                        nextIndex >= comments.size - 3 &&
+                                        commentsCurrentPage < commentsPageCount &&
+                                        !isCommentsLoadingMore
+                                    ) {
                                         detailsScope.launch {
                                             isCommentsLoadingMore = true
                                             try {
