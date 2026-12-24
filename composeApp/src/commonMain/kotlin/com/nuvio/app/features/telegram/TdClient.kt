@@ -182,7 +182,8 @@ object TdClient {
                 try {
                     requestOn(client, tdlibParameters(p))
                 } catch (e: TdException) {
-                    if (synchronized(lock) { profileOfClient[client] } != p) return@launch
+                    // Moved on meanwhile (signed in, closed): an old refusal must not cover it.
+                    if (synchronized(lock) { profileOfClient[client] != p || authOf[p] != TgAuth.Starting }) return@launch
                     TgLive.report("signin_error", mapOf("step" to "parameters", "error" to "${e.code} ${e.message}"))
                     setAuth(p, TgAuth.Error(e.message.orEmpty()))
                 } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
