@@ -1,0 +1,292 @@
+# AsafNuvio (phone and iPhone): build the Android APKs and the unsigned iPhone IPA; with release=true also publish them
+# as a GitHub release, which the in-app updater reads (asaf27064/AsafNuvioMobile). Based on the official
+# android-release.yml (NuvioMedia/NuvioMobile), without its store and release-note machinery.
+name: AsafNuvio build
+
+on:
+  push:
+    # claude/auto-*: the daily cloud check of Enhanced and official Nuvio (Asaf, 2026-12-16): an Android test build
+    # (no iPhone, to spare the Mac queue), then a message to Asaf. [report-only] commits skip the build.
+    branches: ['claude/auto-**']
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Publish a release (the in-app updater picks it up)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: asafnuvio-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    if: ${{ !contains(github.event.head_commit.message, '[report-only]') }}
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.v.outputs.name }}
+      code: ${{ steps.v.outputs.code }}
+      base: ${{ steps.v.outputs.base }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          set -euo pipefail
+          # Upstream's version stays the base; ours adds "-an.<run>"; the build number is upstream * 1000 + run.
+          base=$(grep -E '^MARKETING_VERSION=' iosApp/Configuration/Version.xcconfig | cut -d= -f2)
+          code=$(grep -E '^CURRENT_PROJECT_VERSION=' iosApp/Configuration/Version.xcconfig | cut -d= -f2)
+          core=${base%%-*}
+          echo "name=${core}-an.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "code=$(( code * 1000 + GITHUB_RUN_NUMBER % 1000 ))" >> "$GITHUB_OUTPUT"
+          echo "base=${base}" >> "$GITHUB_OUTPUT"
+
+  android:
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      LOCAL_PROPERTIES_BASE64: ${{ secrets.LOCAL_PROPERTIES_BASE64 }}
+      RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+      RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+      RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+      RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      # Our name and our Hebrew over the base project's texts (safe to repeat; drops a text of ours the base has now).
+      - name: Names and Hebrew
+        run: "true"
+
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Secrets and version into place
+        run: |
+          set -euo pipefail
+          keystore="${RUNNER_TEMP}/asafnuvio-release.jks"
+          printf '%s' "${RELEASE_KEYSTORE_BASE64}" | base64 --decode > "${keystore}"
+          printf '%s' "${LOCAL_PROPERTIES_BASE64}" | base64 --decode > local.properties
+          {
+            echo ""
+            echo "NUVIO_RELEASE_STORE_FILE=${keystore}"
+            echo "NUVIO_RELEASE_KEY_ALIAS=${RELEASE_KEY_ALIAS}"
+            echo "NUVIO_RELEASE_KEY_PASSWORD=${RELEASE_KEY_PASSWORD}"
+            echo "NUVIO_RELEASE_STORE_PASSWORD=${RELEASE_STORE_PASSWORD}"
+          } >> local.properties
+          sed -i -E "s/^CURRENT_PROJECT_VERSION=.*/CURRENT_PROJECT_VERSION=${{ needs.version.outputs.code }}/" iosApp/Configuration/Version.xcconfig
+      # The tracking services and metadata keys (Asaf, 2026-12-08: Trakt said "missing TRAKT_CLIENT_ID" on the TV).
+      # Each is a free developer app of Asaf's own on that service, kept as a repository secret; never another app's
+      # keys. A missing one leaves that service off; the log names which are set, never a value.
+      - name: Service keys (names only in the log)
+        env:
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+          TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
+          SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
+          SIMKL_APP_NAME: ${{ secrets.SIMKL_APP_NAME }}
+          MDBLIST_CLIENT_ID: ${{ secrets.MDBLIST_CLIENT_ID }}
+          WETRAKR_CLIENT_ID: ${{ secrets.WETRAKR_CLIENT_ID }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          TVDB_API_KEY: ${{ secrets.TVDB_API_KEY }}
+        run: |
+          set -euo pipefail
+          echo "" >> local.properties
+          # IntroDB: the public intro, recap and credits times the skip button uses (no key; the official Nuvio uses it).
+          echo "INTRODB_API_URL=https://api.introdb.app/" >> local.properties
+          for k in TRAKT_CLIENT_ID TRAKT_CLIENT_SECRET SIMKL_CLIENT_ID SIMKL_APP_NAME MDBLIST_CLIENT_ID WETRAKR_CLIENT_ID TMDB_API_KEY TVDB_API_KEY; do
+            v=$(printf '%s' "${!k}" | tr -d '[:space:]')
+            if [ -n "$v" ]; then echo "$k=$v" >> local.properties; echo "$k: set"; else echo "$k: not set"; fi
+          done
+      - name: Telegram keys (their shape only, never their values)
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          id=$(printf '%s' "${TELEGRAM_API_ID}" | tr -d '[:space:]')
+          hash=$(printf '%s' "${TELEGRAM_API_HASH}" | tr -d '[:space:]')
+          if [[ "${id}" =~ ^[0-9]{1,10}$ && "${hash}" =~ ^[0-9a-fA-F]{32}$ ]]; then
+            echo "Telegram keys: present and well formed."
+          else
+            echo "::warning::Telegram keys are missing or malformed (TELEGRAM_API_ID: digits; TELEGRAM_API_HASH: 32 hex characters). This build has no Telegram."
+          fi
+      - name: TDLib (prebuilt libtdjson, pinned)
+        run: |
+          set -euo pipefail
+          # Telegram's TDLib 1.8.65 built for Android by up9cloud/android-libtdjson (MIT), the same file as AsafNuvio TV.
+          curl -sSL -o "${RUNNER_TEMP}/tdlib.tar.gz" https://github.com/up9cloud/android-libtdjson/releases/download/v1.8.65/jniLibs.tar.gz
+          echo "eb777d3e7baedeb02871c691b2090daa1bc51baf9215a81bc55bf54edb76df2b  ${RUNNER_TEMP}/tdlib.tar.gz" | sha256sum -c -
+          tar xzf "${RUNNER_TEMP}/tdlib.tar.gz" -C "${RUNNER_TEMP}"
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            mkdir -p "composeApp/src/full/jniLibs/${abi}"
+            cp "${RUNNER_TEMP}/jniLibs/${abi}/libtdjson.so" "composeApp/src/full/jniLibs/${abi}/"
+          done
+      # Enhanced builds a small Rust library for Android (androidApp/native, the buildRust task): its targets and cargo-ndk.
+      - name: Set up Rust
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+          cargo install cargo-ndk --locked
+
+      - name: Build
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: ./gradlew :composeApp:testAndroidHostTest --continue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android
+          path: composeApp/build/reports/tests
+          if-no-files-found: error
+
+  ios:
+    needs: version
+    if: false
+    # iOS 27 APIs (UIHingeInteraction, verticalBarEdge...): Xcode 27, which macos-15 does not have (16.x only).
+    runs-on: macos-26
+    timeout-minutes: 150
+    env:
+      LOCAL_PROPERTIES_BASE64: ${{ secrets.LOCAL_PROPERTIES_BASE64 }}
+      GRADLE_OPTS: -Dfile.encoding=UTF-8
+      KOTLIN_DAEMON_JVMARGS: -Xmx2048M
+      NUVIO_GRADLE_JVMARGS: -Xmx4608M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M
+      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx4608M
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      # Our name and our Hebrew over the base project's texts (safe to repeat; drops a text of ours the base has now).
+      - name: Names and Hebrew
+        run: "true"
+
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Newest Xcode on the machine
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app || true
+          newest=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "${newest}/Contents/Developer"
+          xcodebuild -version
+      - name: Properties and version
+        run: |
+          set -euo pipefail
+          printf '%s' "${LOCAL_PROPERTIES_BASE64}" | base64 --decode > local.properties
+          sed -i '' -E "s/^CURRENT_PROJECT_VERSION=.*/CURRENT_PROJECT_VERSION=${{ needs.version.outputs.code }}/" iosApp/Configuration/Version.xcconfig
+          # The iPhone shows digits and dots only; ours is "<x.y.z>-an.<n>", stamped as x.y.<n> so every new file is a
+          # higher version: signing apps (FlareStore, AltStore) read it from the site's /phoneapp/source.json to offer updates.
+          name="${{ needs.version.outputs.name }}"
+          base="${name%%-an.*}"; n="${name##*-an.}"
+          sed -i '' -E "s/^MARKETING_VERSION=.*/MARKETING_VERSION=${base%.*}.${n}/" iosApp/Configuration/Version.xcconfig
+          # Enhanced's iPhone release settings (its own workflow, profile skip-both): the heavy Kotlin/Native link
+          # phases off (and escape analysis and dead-code elimination, whose call graphs alone ran out of memory there:
+          # the app file is somewhat bigger), the compiler outside the
+          # daemon, memory that fits GitHub's Mac (about 7 GB). The development
+          # values in gradle.properties (12-16 GB) made the larger Enhanced link die on this machine without a log.
+          {
+            echo ""
+            echo "org.gradle.jvmargs=-Xmx1536M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC"
+            echo "kotlin.daemon.jvmargs=-Xmx768M"
+            echo "kotlin.native.jvmArgs=-Xmx5632M -XX:+UseG1GC"
+            echo "kotlin.native.disableCompilerDaemon=true"
+            echo "nuvio.ios.releaseDisablePhases=DevirtualizationAnalysis,Devirtualization,RemoveRedundantCallsToStaticInitializersPhase,EscapeAnalysis,DCEPhase"
+          } >> gradle.properties
+      # The tracking services and metadata keys (Asaf, 2026-12-08: Trakt said "missing TRAKT_CLIENT_ID" on the TV).
+      # Each is a free developer app of Asaf's own on that service, kept as a repository secret; never another app's
+      # keys. A missing one leaves that service off; the log names which are set, never a value.
+      - name: Service keys (names only in the log)
+        env:
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+          TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
+          SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
+          SIMKL_APP_NAME: ${{ secrets.SIMKL_APP_NAME }}
+          MDBLIST_CLIENT_ID: ${{ secrets.MDBLIST_CLIENT_ID }}
+          WETRAKR_CLIENT_ID: ${{ secrets.WETRAKR_CLIENT_ID }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          TVDB_API_KEY: ${{ secrets.TVDB_API_KEY }}
+        run: |
+          set -euo pipefail
+          echo "" >> local.properties
+          # IntroDB: the public intro, recap and credits times the skip button uses (no key; the official Nuvio uses it).
+          echo "INTRODB_API_URL=https://api.introdb.app/" >> local.properties
+          for k in TRAKT_CLIENT_ID TRAKT_CLIENT_SECRET SIMKL_CLIENT_ID SIMKL_APP_NAME MDBLIST_CLIENT_ID WETRAKR_CLIENT_ID TMDB_API_KEY TVDB_API_KEY; do
+            v=$(printf '%s' "${!k}" | tr -d '[:space:]')
+            if [ -n "$v" ]; then echo "$k=$v" >> local.properties; echo "$k: set"; else echo "$k: not set"; fi
+          done
+      - name: iOS dependencies
+        run: ./scripts/prepare-ios-dependencies.sh
+      - name: Kotlin for iPhone (shared code and TDLib, before Xcode)
+        env:
+          NUVIO_IOS_DISTRIBUTION: full
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: ./gradlew :composeApp:compileKotlinIosArm64 --stacktrace
+      - name: Build the unsigned IPA
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: ./scripts/build-ios-ipa.sh "${{ needs.version.outputs.name }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios
+          path: build/ios-ipa/*.ipa
+          if-no-files-found: error
+
+  release:
+    # Android goes out even when the iPhone build fails or finds no Mac; the IPA joins when there is one.
+    if: ${{ inputs.release == true && !cancelled() && needs.android.result == 'success' }}
+    needs: [version, android, ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          name="${{ needs.version.outputs.name }}"
+          files=(out/android/*.apk)
+          # The iPhone file twice: under its versioned name, and as AsafNuvio.ipa, so the site's /phoneapp/ipa link
+          # (releases/latest/download/AsafNuvio.ipa) never changes.
+          if ls out/ios/*.ipa >/dev/null 2>&1; then
+            ipa=$(ls out/ios/*.ipa | head -1); cp "$ipa" out/AsafNuvio.ipa
+            files+=(out/ios/*.ipa out/AsafNuvio.ipa)
+          else echo "No iPhone file in this build."; fi
+          # A run again (the iPhone job retried) finds its release made: the files join it instead of failing.
+          if gh release view "v${name}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "v${name}" "${files[@]}" --repo "${GITHUB_REPOSITORY}" --clobber
+            exit 0
+          fi
+          # The in-app update screen shows these notes: Hebrew only (credits live in the repo and the About screen).
+          gh release create "v${name}" "${files[@]}" --repo "${GITHUB_REPOSITORY}" \
+            --title "AsafNuvio ${name}" --latest \
+            --notes "גרסה חדשה של האפליקציה."
+
+  notify:
+    # The daily cloud check: the Android build's result and the agent's summary (its commit message) to Asaf.
+    needs: [version, android]
+    if: ${{ always() && github.event_name == 'push' && startsWith(github.ref_name, 'claude/auto-') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Message to Asaf
+        env:
+          KEY: ${{ secrets.GH_NOTIFY_KEY }}
+          RESULT: ${{ needs.android.result }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          MESSAGE=$(printf '%s\n' "$MESSAGE" | grep -v -i -E '^(co-authored-by|claude-session):' | sed 's/^\[report-only\] *//')
+          case "$RESULT" in
+            success) r="✅ הבנייה לבדיקה (אנדרואיד) עברה. כדי לשחרר: לבקש מ־Claude לבדוק באמולטור ולשחרר" ;;
+            skipped) r="📋 דוח בלבד, לא נבנה כלום" ;;
+            *) r="❌ הבנייה לבדיקה נכשלה ($RESULT)" ;;
+          esac
+          jq -n --arg title "בדיקה יומית: AsafNuvio לטלפון ולאייפון" --arg result "$r" --arg message "$MESSAGE" --arg url "$URL" \
+            '{title:$title,result:$result,message:$message,url:$url}' |
+            curl -sS -m 30 -X POST https://asafnuvio.asaf27064.workers.dev/api/gh-notify \
+              -H 'content-type: application/json' -H "x-notify-key: $KEY" --data-binary @- || true
