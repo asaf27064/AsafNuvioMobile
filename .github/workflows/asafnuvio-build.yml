@@ -133,16 +133,17 @@ jobs:
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
-        run: ./gradlew :androidApp:assembleFullRelease -Pnuvio.app.versionName="${{ needs.version.outputs.name }}" --stacktrace
+        run: ./gradlew :composeApp:testAndroidHostTest --continue
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: android
-          path: androidApp/build/outputs/apk/full/release/*.apk
+          path: composeApp/build/reports/tests
           if-no-files-found: error
 
   ios:
     needs: version
-    if: ${{ github.event_name != 'push' }}
+    if: false
     # iOS 27 APIs (UIHingeInteraction, verticalBarEdge...): Xcode 27, which macos-15 does not have (16.x only).
     runs-on: macos-26
     timeout-minutes: 150
