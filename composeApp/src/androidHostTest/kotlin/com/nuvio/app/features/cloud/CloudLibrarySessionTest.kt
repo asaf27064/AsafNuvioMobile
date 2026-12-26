@@ -5,6 +5,12 @@ import com.nuvio.app.core.storage.LocalAccountDataCleaner
 import com.nuvio.app.core.storage.PlatformLocalAccountDataCleaner
 import com.nuvio.app.features.debrid.DebridSettingsRepository
 import com.nuvio.app.features.debrid.DebridSettingsStorage
+import com.nuvio.app.features.anilist.PlatformAniListAuthPersistence
+import com.nuvio.app.features.anilist.PlatformAniListSyncStorage
+import com.nuvio.app.features.wetrakr.PlatformWeTrakrAuthPersistence
+import com.nuvio.app.features.wetrakr.PlatformWeTrakrSyncStorage
+import com.nuvio.app.features.publicmetadb.PlatformPublicMetaDbAuthPersistence
+import com.nuvio.app.features.publicmetadb.PlatformPublicMetaDbSyncStorage
 import com.nuvio.app.features.mdblist.PlatformMdbListAuthPersistence
 import com.nuvio.app.features.mdblist.PlatformMdbListSyncStorage
 import com.nuvio.app.features.profiles.ProfileRepository
@@ -39,6 +45,12 @@ class CloudLibrarySessionTest {
     fun setUp() {
         val context = RuntimeEnvironment.getApplication()
         PlatformMdbListAuthPersistence.initialize(context)
+        PlatformAniListAuthPersistence.initialize(context)
+        PlatformAniListSyncStorage.initialize(context)
+        PlatformWeTrakrAuthPersistence.initialize(context)
+        PlatformWeTrakrSyncStorage.initialize(context)
+        PlatformPublicMetaDbAuthPersistence.initialize(context)
+        PlatformPublicMetaDbSyncStorage.initialize(context)
         PlatformMdbListSyncStorage.initialize(context)
         ProfileStorage.initialize(context)
         DebridSettingsStorage.initialize(context)

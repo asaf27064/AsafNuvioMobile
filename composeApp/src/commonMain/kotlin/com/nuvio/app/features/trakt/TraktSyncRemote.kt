@@ -57,6 +57,8 @@ internal class TraktWatchedPageClient(
                     retryAfterHeader = retryAfter,
                     nowEpochMs = TraktPlatformClock.nowEpochMs(),
                     fallbackDelayMs = TRAKT_AUTOMATIC_REFRESH_INTERVAL_MS,
+                    // The shared limit of 30 seconds is for Nuvio's own server; Trakt's wait is kept in full.
+                    maximumDelayMs = Long.MAX_VALUE,
                 )
                 throw TraktActivityRateLimit(response.status, delayMs.coerceAtLeast(TRAKT_ERROR_RETRY_INTERVAL_MS))
             }

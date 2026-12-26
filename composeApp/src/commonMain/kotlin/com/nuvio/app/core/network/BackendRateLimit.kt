@@ -87,6 +87,7 @@ internal fun retryAfterDelayMillis(
     retryAfterHeader: String?,
     nowEpochMs: Long,
     fallbackDelayMs: Long = DefaultRetryDelayMs,
+    maximumDelayMs: Long = MaximumFallbackDelayMs,
 ): Long {
     val value = retryAfterHeader?.trim().orEmpty()
     val secondsDelay = value.toLongOrNull()
@@ -100,7 +101,7 @@ internal fun retryAfterDelayMillis(
         null
     }
     return (secondsDelay ?: dateDelay ?: fallbackDelayMs.coerceAtLeast(0L))
-        .coerceAtMost(MaximumFallbackDelayMs)
+        .coerceAtMost(maximumDelayMs)
 }
 
 internal fun backendRetryDelayMillis(
