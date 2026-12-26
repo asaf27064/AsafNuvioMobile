@@ -13,6 +13,7 @@ import com.nuvio.app.features.publicmetadb.PlatformPublicMetaDbAuthPersistence
 import com.nuvio.app.features.publicmetadb.PlatformPublicMetaDbSyncStorage
 import com.nuvio.app.features.mdblist.PlatformMdbListAuthPersistence
 import com.nuvio.app.features.mdblist.PlatformMdbListSyncStorage
+import com.nuvio.app.features.profiles.ProfilePinCacheStorage
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.profiles.ProfileStorage
 import io.mockk.coEvery
@@ -53,6 +54,7 @@ class CloudLibrarySessionTest {
         PlatformPublicMetaDbSyncStorage.initialize(context)
         PlatformMdbListSyncStorage.initialize(context)
         ProfileStorage.initialize(context)
+        ProfilePinCacheStorage.initialize(context)
         DebridSettingsStorage.initialize(context)
         PlatformLocalAccountDataCleaner.initialize(context)
         ProfileRepository.selectProfile(1)
