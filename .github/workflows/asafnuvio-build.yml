@@ -14,6 +14,10 @@ on:
         description: Publish a release (the in-app updater picks it up)
         type: boolean
         default: false
+      number:
+        description: Build under this release number (an.<number>), to add a missing iPhone file to a release that is out
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -33,14 +37,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: v
+        env:
+          NUMBER: ${{ inputs.number }}
         run: |
           set -euo pipefail
+          n="${NUMBER:-$GITHUB_RUN_NUMBER}"
+          [[ "$n" =~ ^[0-9]+$ ]] || { echo "Not a number: $n" >&2; exit 1; }
           # Upstream's version stays the base; ours adds "-an.<run>"; the build number is upstream * 1000 + run.
           base=$(grep -E '^MARKETING_VERSION=' iosApp/Configuration/Version.xcconfig | cut -d= -f2)
           code=$(grep -E '^CURRENT_PROJECT_VERSION=' iosApp/Configuration/Version.xcconfig | cut -d= -f2)
           core=${base%%-*}
-          echo "name=${core}-an.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
-          echo "code=$(( code * 1000 + GITHUB_RUN_NUMBER % 1000 ))" >> "$GITHUB_OUTPUT"
+          echo "name=${core}-an.${n}" >> "$GITHUB_OUTPUT"
+          echo "code=$(( code * 1000 + n % 1000 ))" >> "$GITHUB_OUTPUT"
           echo "base=${base}" >> "$GITHUB_OUTPUT"
 
   android:
@@ -145,7 +153,9 @@ jobs:
     if: ${{ github.event_name != 'push' }}
     # iOS 27 APIs (UIHingeInteraction, verticalBarEdge...): Xcode 27, which macos-15 does not have (16.x only).
     runs-on: macos-26
-    timeout-minutes: 150
+    # The Kotlin link grows with the app: 60 minutes on 2026-12-08, 102 on 2026-12-19, over 146 on 2026-12-26 (cut off
+    # by the 150 that stood here). GitHub's own limit is 360.
+    timeout-minutes: 345
     env:
       LOCAL_PROPERTIES_BASE64: ${{ secrets.LOCAL_PROPERTIES_BASE64 }}
       GRADLE_OPTS: -Dfile.encoding=UTF-8
