@@ -46,11 +46,11 @@ class CloudLibrarySessionTest {
         ProfileRepository.selectProfile(1)
         DebridSettingsRepository.setTorboxApiKey("first")
         mockkObject(api)
-        coEvery { api.listItems(any()) } returns Result.success(listOf(item))
+        coEvery { api.listItems(any<String>()) } returns Result.success(listOf(item))
     }
 
     @AfterTest
-    fun tearDown() {
+    fun tearDown(): Unit = runBlocking {
         unmockkObject(api)
         LocalAccountDataCleaner.wipe()
     }
