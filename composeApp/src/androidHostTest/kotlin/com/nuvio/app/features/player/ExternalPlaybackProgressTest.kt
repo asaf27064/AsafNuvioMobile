@@ -58,6 +58,7 @@ class ExternalPlaybackProgressTest {
     fun infuseReturnWithoutDurationPersistsResumeWithoutMarkingWatched() = runBlocking {
         val result = infuseResult(positionSeconds = 1800, durationMs = null)
         recordExternalPlaybackProgress(result, fallbackSession = null)
+        WatchProgressRepository.flushPendingWrites()
         WatchProgressRepository.clearLocalState()
         val entry = assertNotNull(WatchProgressRepository.progressForVideo("tt123"))
         assertEquals(1_800_000L, entry.lastPositionMs)

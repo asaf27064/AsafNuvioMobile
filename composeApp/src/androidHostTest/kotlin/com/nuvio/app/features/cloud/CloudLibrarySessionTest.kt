@@ -55,6 +55,7 @@ class CloudLibrarySessionTest {
         PlatformMdbListSyncStorage.initialize(context)
         ProfileStorage.initialize(context)
         ProfilePinCacheStorage.initialize(context)
+        com.nuvio.app.features.player.PlayerSettingsStorage.initialize(context)
         DebridSettingsStorage.initialize(context)
         PlatformLocalAccountDataCleaner.initialize(context)
         ProfileRepository.selectProfile(1)
