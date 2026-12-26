@@ -2609,4 +2609,104 @@ Therefore, duplicate the values-he directory as values-iw. Keep both directories
     <string name="settings_playback_private_viewing">צפייה פרטית</string>
     <string name="settings_playback_private_viewing_description">לא לשמור התקדמות צפייה, את שורת המשך הצפייה או סימון כנצפה, ולא לשלוח את הצפייה לשירותי המעקב המחוברים.</string>
     <string name="asafnuvio_settings_page_send_report">שליחת דוח</string>
+    <string name="profile_insights_subtitle">מבט על הצפייה שלכם ועל מה ששמרתם</string>
+    <string name="profile_insights_section_overview">סקירה</string>
+    <string name="profile_insights_stat_continue_caption">כותרים שבאמצע צפייה</string>
+    <string name="profile_insights_stat_completed_caption">סדרות שראיתם עד הסוף</string>
+    <string name="profile_insights_stat_ongoing_caption">סדרות שהתחלתם ועוד לא סיימתם</string>
+    <string name="profile_insights_stat_library_caption">כותרים ששמרתם בספרייה</string>
+    <string name="profile_insights_stat_upcoming_caption">כותרים ששמרתם ועוד לא יצאו</string>
+    <string name="compose_player_font">גופן</string>
+    <string name="compose_player_font_default">ברירת מחדל</string>
+    <string name="compose_player_shadow">צל</string>
+    <string name="compose_player_shadow_strength">עוצמת הצל</string>
+    <string name="downloads_error_cannot_write_location">אי אפשר לשמור במיקום ההורדות שנבחר</string>
+    <plurals name="settings_homescreen_addon_catalog_count">
+        <item quantity="one">קטלוג אחד</item>
+        <item quantity="two">שני קטלוגים</item>
+        <item quantity="other">%1$d קטלוגים</item>
+    </plurals>
+    <string name="live_tv_channel_group_default">ערוץ</string>
+    <plurals name="live_tv_category_channel_count">
+        <item quantity="one">ערוץ אחד</item>
+        <item quantity="two">שני ערוצים</item>
+        <item quantity="other">%1$d ערוצים</item>
+    </plurals>
+    <string name="settings_playback_subtitle_background_transparency">שקיפות</string>
+    <string name="settings_playback_subtitle_background_transparency_value">%1$d%</string>
+    <string name="settings_playback_subtitle_font">גופן</string>
+    <string name="settings_playback_subtitle_font_default">ברירת מחדל</string>
+    <string name="settings_playback_subtitle_font_import">ייבוא גופן</string>
+    <string name="settings_playback_subtitle_font_note">אפשר לייבא קובץ TTF או OTF. הגופנים נשמרים רק במכשיר הזה. כתוביות בכתב שהגופן לא תומך בו יוצגו בגופן מתאים.</string>
+    <string name="settings_playback_subtitle_font_delete">מחיקת %1$s</string>
+    <string name="settings_playback_subtitle_font_invalid">הקובץ הזה אינו גופן נתמך. בחרו קובץ TTF או OTF.</string>
+    <string name="settings_playback_subtitle_font_too_large">הגופן גדול מדי. המגבלה היא 30MB.</string>
+    <string name="settings_playback_subtitle_font_failed">ייבוא הגופן נכשל.</string>
+    <string name="settings_playback_subtitle_shadow">צל</string>
+    <string name="settings_playback_subtitle_shadow_description">צל עדין מאחורי הכתוביות, כדי שיהיה קל לקרוא אותן גם בסצנות בהירות.</string>
+    <string name="settings_playback_subtitle_shadow_strength">עוצמת הצל</string>
+    <string name="settings_trakt_auth_method_title">דרך ההתחברות</string>
+    <string name="settings_trakt_auth_method_description">איך AsafNuvio מתחבר ל-Trakt.</string>
+    <string name="settings_trakt_auth_method_browser">דרך הדפדפן</string>
+    <string name="settings_trakt_auth_method_browser_description">נכנסים לחשבון Trakt בדפדפן וחוזרים ל-AsafNuvio.</string>
+    <string name="settings_trakt_auth_method_device">עם קוד</string>
+    <string name="settings_trakt_auth_method_device_description">מקלידים קוד בכתובת trakt.tv/activate.</string>
+    <string name="settings_trakt_copy_device_code">העתקת הקוד</string>
+    <string name="settings_trakt_device_code_copied">קוד החיבור ל-Trakt הועתק.</string>
+    <string name="settings_trakt_device_approval_redirect">פתחו את trakt.tv/activate, הקלידו את הקוד שמופיע למטה, והשאירו את AsafNuvio פתוח עד ש-Trakt מאשר את החיבור.</string>
+    <string name="settings_trakt_device_finish_sign_in">סיום החיבור ל-Trakt עם הקוד</string>
+    <string name="settings_trakt_device_sign_in_description">חיבור ל-Trakt עם קוד. הדרך הזו עובדת גם עם LiveContainer.</string>
+    <string name="settings_trakt_open_activate">פתיחת דף החיבור של Trakt</string>
+    <plurals name="downloads_count">
+        <item quantity="one">הורדה אחת</item>
+        <item quantity="two">שתי הורדות</item>
+        <item quantity="other">%1$d הורדות</item>
+    </plurals>
+    <plurals name="downloads_episodes_count">
+        <item quantity="one">פרק אחד</item>
+        <item quantity="two">שני פרקים</item>
+        <item quantity="other">%1$d פרקים</item>
+    </plurals>
+    <plurals name="downloads_shows_count">
+        <item quantity="one">סדרה אחת</item>
+        <item quantity="two">שתי סדרות</item>
+        <item quantity="other">%1$d סדרות</item>
+    </plurals>
+    <string name="library_calendar_month_events">החודש</string>
+    <string name="library_calendar_no_month_events">אין מה שיוצא בחודש הזה.</string>
+    <string name="library_calendar_selected_day">מה יוצא ב-%1$s</string>
+    <plurals name="cw_premiere_in_days">
+        <item quantity="one">בכורה מחר</item>
+        <item quantity="two">בכורה מחרתיים</item>
+        <item quantity="other">בכורה בעוד %1$d ימים</item>
+    </plurals>
+    <string name="whats_new_current_version">הגרסה הנוכחית</string>
+    <string name="whats_new_up_to_date">הגרסה שלכם מעודכנת</string>
+    <string name="whats_new_retry">ניסיון נוסף</string>
+    <string name="whats_new_cached">מוצגת רשימת הגרסאות השמורה.</string>
+    <string name="whats_new_refreshing">רשימת הגרסאות מתעדכנת…</string>
+    <string name="whats_new_since_your_version">מאז הגרסה שלכם</string>
+    <string name="settings_playback_toolbar_shown">מוצג תמיד</string>
+    <string name="settings_playback_toolbar_hidden">מאחורי החץ</string>
+    <string name="settings_playback_toolbar_hide">העברה אל מאחורי החץ</string>
+    <string name="settings_playback_toolbar_show">להציג תמיד</string>
+    <string name="downloads_action_pause_series">השהיית הסדרה</string>
+    <string name="downloads_action_resume_series">חידוש הסדרה</string>
+    <string name="downloads_series_size_stats">סה״כ: %1$s • ממוצע: %2$s • חציון: %3$s</string>
+    <string name="downloads_series_size_total">סה״כ: %1$s</string>
+    <plurals name="calendar_episode_count">
+        <item quantity="one">פרק אחד</item>
+        <item quantity="two">שני פרקים</item>
+        <item quantity="other">%1$d פרקים</item>
+    </plurals>
+    <string name="player_anime_scope_anime_only">רק אנימה</string>
+    <string name="player_anime_scope_anime_only_desc">רק באנימה ובסרטים מצוירים</string>
+    <string name="player_anime_motion_scope_anime_only_desc">60 פריימים בשנייה רק באנימה ובסרטים מצוירים</string>
+    <string name="usenet_ranking_order">כיוון המיון</string>
+    <string name="usenet_ranking_condition_operator">סוג ההשוואה</string>
+    <plurals name="usenet_stats_releases_average">
+        <item quantity="one">%1$s · גרסה אחת בממוצע</item>
+        <item quantity="two">%1$s · שתי גרסאות בממוצע</item>
+        <item quantity="other">%1$s · %2$d גרסאות בממוצע</item>
+    </plurals>
 </resources>
