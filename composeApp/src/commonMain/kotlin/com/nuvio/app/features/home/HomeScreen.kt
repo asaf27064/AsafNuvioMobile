@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -106,6 +107,8 @@ import com.nuvio.app.features.watching.domain.daysUntilExplicitRelease
 import com.nuvio.app.features.watching.domain.isReleasedBy
 import com.nuvio.app.features.collection.CollectionRepository
 import com.nuvio.app.features.profiles.ProfileRepository
+import com.nuvio.app.features.asafnuvio.HomeTypeChips
+import com.nuvio.app.features.asafnuvio.HomeTypeFilter
 import com.nuvio.app.features.home.components.HomeCollectionRowSection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -1023,6 +1026,14 @@ fun HomeScreen(
     val sectionsMap = remember(homeUiState.sections) {
         homeUiState.sections.associateBy(HomeCatalogSection::key)
     }
+    // AsafNuvio: "All / Movies / Series" above the rows (HomeTypeFilter).
+    val typesOffered = remember(visibleCollections) { HomeTypeFilter.offered(visibleCollections) }
+    var chosenType by rememberSaveable(activeProfileId) { mutableStateOf<HomeTypeFilter.Kind?>(null) }
+    val shownType = chosenType.takeIf { typesOffered }
+    val shownCollectionsMap = remember(collectionsMap, shownType) {
+        shownType?.let { kind -> collectionsMap.mapNotNull { (key, c) -> HomeTypeFilter.only(c, kind)?.let { key to it } }.toMap() }
+            ?: collectionsMap
+    }
     val enabledHomeItems = remember(homeSettingsUiState.items) {
         homeSettingsUiState.items.filter { it.enabled }
     }
@@ -1309,10 +1320,17 @@ fun HomeScreen(
                     }
 
                     else -> {
+                        if (typesOffered) {
+                            item(key = "asafnuvio_home_types", contentType = "home_types") {
+                                HomeTypeChips(shownType, { chosenType = it }, homeSectionPadding)
+                            }
+                        }
                         homeContinueWatchingSections(
                             preferences = continueWatchingPreferences,
-                            continueWatchingItems = continueWatchingItems,
-                            upcomingItems = upcomingItems,
+                            continueWatchingItems = shownType?.let { kind ->
+                                continueWatchingItems.filter { HomeTypeFilter.holdsType(it.parentMetaType, kind) }
+                            } ?: continueWatchingItems,
+                            upcomingItems = if (shownType == HomeTypeFilter.Kind.MOVIES) emptyList() else upcomingItems,
                             dataSourceKey = effectiveWatchProgressSource,
                             sectionPadding = homeSectionPadding,
                             layout = continueWatchingLayout,
@@ -1326,7 +1344,7 @@ fun HomeScreen(
                         keyedEnabledHomeItems.forEach { keyedSettingsItem ->
                             val settingsItem = keyedSettingsItem.value
                             if (settingsItem.isCollection) {
-                                val collection = collectionsMap[settingsItem.key]
+                                val collection = shownCollectionsMap[settingsItem.key]
                                 if (collection != null) {
                                     item(key = keyedSettingsItem.lazyKey, contentType = HOME_COLLECTION_ROW_CONTENT_TYPE) {
                                         HomeCollectionRowSection(
@@ -1340,7 +1358,9 @@ fun HomeScreen(
                                 }
                             } else {
                                 val section = sectionsMap[settingsItem.key]
-                                if (section != null && section.items.isNotEmpty()) {
+                                if (section != null && section.items.isNotEmpty() &&
+                                    (shownType == null || HomeTypeFilter.holdsType(section.target.contentType, shownType))
+                                ) {
                                     item(key = keyedSettingsItem.lazyKey, contentType = HOME_CATALOG_ROW_CONTENT_TYPE) {
                                         HomeCatalogRowSection(
                                             section = section,

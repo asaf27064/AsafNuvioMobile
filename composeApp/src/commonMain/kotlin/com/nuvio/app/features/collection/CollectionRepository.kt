@@ -82,8 +82,12 @@ object CollectionRepository {
         rawCollectionsJson = JsonArray(emptyList())
     }
 
-    fun getCollection(id: String): Collection? =
-        _collections.value.find { it.id == id }
+    fun getCollection(id: String): Collection? {
+        // AsafNuvio: opened from Home's "Movies" or "Series", the id says to which type the folders are cut.
+        val (wholeId, kind) = com.nuvio.app.features.asafnuvio.HomeTypeFilter.split(id)
+        val whole = _collections.value.find { it.id == wholeId } ?: return null
+        return if (kind == null) whole else com.nuvio.app.features.asafnuvio.HomeTypeFilter.only(whole, kind)
+    }
 
     fun addCollection(collection: Collection) {
         ensureLoaded()
