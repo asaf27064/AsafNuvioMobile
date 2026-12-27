@@ -2,7 +2,7 @@ package com.nuvio.app.features.telegram
 
 /**
  * Which episode a Telegram video is, from its file name and caption (already normalized: lowercase, every separator a
- * space), and what to ask Telegram for one episode.
+ * space). What to ask Telegram for is in [TgNames].
  *
  * A viewer (2026-12-27): an Israeli series' season 2 episode 1 had no Telegram source, and later episodes had fewer than
  * another add-on found. The search asked by the series' name alone, and Telegram answers newest first, so a season's
@@ -52,20 +52,7 @@ internal object TgEpisodes {
         return season == 1 && !ANY_SEASON.containsMatchIn(text) && Regex(e).containsMatchIn(text)
     }
 
-    /**
-     * What to ask Telegram for this episode, besides the series' name alone: its Hebrew name with "פרק 1" (words are
-     * found in any order, so "עונה 2 פרק 1" and "פרק 1 עונה 2" both answer) and each name with "S02E01".
-     */
-    fun queries(names: List<String>, season: Int, episode: Int): List<String> {
-        val code = "S${two(season)}E${two(episode)}"
-        val hebrew = names.firstOrNull { n -> n.any { it in 'א'..'ת' } }
-        val latin = names.firstOrNull { n -> n.any { it in 'a'..'z' || it in 'A'..'Z' } }
-        return listOfNotNull(hebrew?.let { "$it פרק $episode" }, hebrew?.let { "$it $code" }, latin?.let { "$it $code" }).distinct()
-    }
-
     private val SEASON_THEN_EPISODE = Regex("""$SEASON_NAME[0-9]{1,2}(?![0-9]).{0,20}?$EPISODE_NAME[0-9]""")
-
-    private fun two(n: Int) = n.toString().padStart(2, '0')
 
     /** The Hebrew word or letter for a number up to ten, after a space ("פרק ראשון", "עונה ב"); nothing above it. */
     private fun word(noun: String, n: Int, words: List<String>): String =
