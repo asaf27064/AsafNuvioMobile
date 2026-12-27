@@ -47,7 +47,7 @@ class TgNamesTest {
     fun everyWayOfWritingAnEpisodeIsAskedFor() {
         assertEquals(
             listOf(
-                "לא קרה כלום עונה 2 פרק 1", "לא קרה כלום S02E01", "לא קרה כלום ע2 פ1", "לא קרה כלום ע2פ1", "לא קרה כלום ע02 פ01", "Nothing Happened S02E01"
+                "לא קרה כלום עונה 2 פרק 1", "לא קרה כלום S02E01", "לא קרה כלום עונה2 פרק1", "לא קרה כלום ע2 פ1", "לא קרה כלום ע2פ1", "לא קרה כלום ע02 פ01", "Nothing Happened S02E01"
             ),
             TgNames.episode(listOf("לא קרה כלום", "Nothing Happened"), 2, 1)
         )
@@ -86,6 +86,7 @@ class TgNamesTest {
         val show = known("לא קרה כלום", "Nothing Happened")
         assertTrue(show.isOwnChannel("לא קרה כלום"))
         assertTrue(show.isOwnChannel("📺 לא קרה כלום | עונה 2 - כל הפרקים HD"))
+        assertTrue(show.isOwnChannel("לא_קרה_כלום_עונה2"))
         assertFalse(show.isOwnChannel("לא קרה כלום בחדשות"))
         assertFalse(show.isOwnChannel("סדרות ישראליות"))
         assertFalse(known("Law & Order").isOwnChannel("Law & Order SVU"))

@@ -77,4 +77,20 @@ class TgEpisodesTest {
         assertFalse(TgEpisodes.matchesInChannel("לא קרה כלום עונות 1 2", "פרק 1", 1, 1))
         assertTrue(TgEpisodes.matchesInChannel("לא קרה כלום עונה 2", "פרקים 1 2", 2, 2))
     }
+
+    /** The same episode in the ways people name files; and never read as another one. */
+    @Test
+    fun everyWayOfWritingSeasonOneEpisodeOne() {
+        val ways = listOf(
+            "עונה1_פרק1", "עונה_1_פרק_1", "עונה1פרק1", "עונה_01_פרק_01", "עונה01_פרק01", "עונה-1-פרק-1", "עונה.1.פרק.1", "עונה 1, פרק 1",
+            "עונה: 1 | פרק: 1", "(עונה 1) [פרק 1]", "ע1פ1", "ע1_פ1", "ע_1_פ_1", "ע01פ01", "ע.1 פ.1", "ע'1 פ'1", "עונה1 פ1", "ע1 פרק 1",
+            "עונה א' פרק א'", "עונה_ראשונה_פרק_ראשון", "פרק1_עונה1", "פרק_1_עונה_1", "פ1 ע1", "פ1ע1", "S01E01", "S1E1", "S01_E01", "s01 - e01",
+            "S01.EP.01", "1x01", "Season1Episode1", "Season_1_Episode_1", "Episode 1 Season 1", "E01 S01", "פרק_1", "פרק1", "EP01", "#עונה1 #פרק1"
+        )
+        for (way in ways) {
+            val text = " ${TelegramStreams.normalize("הבורר_${way}_1080p.mp4")} "
+            assertTrue(TgEpisodes.matches(text, 1, 1), way)
+            for ((s, e) in listOf(1 to 2, 2 to 1, 1 to 10, 1 to 11)) assertFalse(TgEpisodes.matches(text, s, e), "$way as $s/$e")
+        }
+    }
 }

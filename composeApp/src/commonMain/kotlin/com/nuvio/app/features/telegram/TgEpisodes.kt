@@ -31,7 +31,7 @@ internal object TgEpisodes {
     private val MARK = Regex(
         """(?<![a-z0-9])s[0-9]{1,2}\s*ep?\s*[0-9]{1,3}(?![0-9])""" +
             """|(?<![א-ת])עונה\s*[0-9]+.{0,20}?פרק|(?<![a-z])season\s*[0-9]+.{0,20}?episode""" +
-            """|(?<![א-ת])פרק\s*[0-9]+.{0,6}?עונה\s*[0-9]"""
+            """|(?<![א-ת])פרק\s*[0-9]+.{0,6}?עונה\s*[0-9]|(?<![א-ת])ע\s*[0-9]{1,2}\s*פ\s*[0-9]"""
     )
 
     fun isEpisode(text: String): Boolean = MARK.containsMatchIn(text)
@@ -44,10 +44,9 @@ internal object TgEpisodes {
         if (Regex("$s.{0,20}?$e").findAll(text).any { m -> !otherSeasonInside(m.value) }) return true
         if (Regex("""(?<![0-9a-z])0*${season}x0*$episode(?![0-9])""").containsMatchIn(text)) return true
         if (inRun(text, s, episode)) return true
-        // "פרק 1 עונה 2": only where no episode follows a season, or "עונה 1 פרק 2 עונה 2 פרק 3" would be read crosswise.
-        if (!SEASON_THEN_EPISODE.containsMatchIn(text) &&
-            Regex("""(?:(?<![א-ת])פרק\s*0*$episode(?![0-9])${word("פרק", episode, EPISODE_WORDS)}).{0,6}?$s""").containsMatchIn(text)
-        ) return true
+        // "פרק 1 עונה 2", "פ1 ע2", "episode 1 season 2": only where no episode follows a season, or
+        // "עונה 1 פרק 2 עונה 2 פרק 3" would be read crosswise.
+        if (!SEASON_THEN_EPISODE.containsMatchIn(text) && Regex("$e.{0,6}?$s").containsMatchIn(text)) return true
         // "פרק 5" / "episode 5" with no season named: only for season 1.
         return season == 1 && !ANY_SEASON.containsMatchIn(text) && Regex(e).containsMatchIn(text)
     }

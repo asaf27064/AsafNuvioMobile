@@ -26,7 +26,7 @@ internal object TgNames {
         "season", "seasons", "episode", "episodes", "series", "complete", "full", "all", "official", "hebsub", "hebdub", "heb", "sub", "hebrew",
         "hd", "fhd", "uhd", "4k", "web", "dl", "tv", "vod", "כאן", "קשת", "רשת", "הוט", "יס", "hot", "yes"
     )
-    private val CHANNEL_NUMBER = Regex("""[0-9]{1,4}p?|s[0-9]{1,2}|ע[0-9]{1,2}""")
+    private val CHANNEL_NUMBER = Regex("""[0-9]{1,4}p?|s[0-9]{1,2}|ע[0-9]{1,2}|(?:עונה|season)[0-9]{1,2}""")
 
     private fun hebrew(s: String) = s.any { it in 'א'..'ת' }
     private fun latin(s: String) = s.any { it in 'a'..'z' || it in 'A'..'Z' }
@@ -90,7 +90,7 @@ internal object TgNames {
     fun inChannel(season: Int, episode: Int): List<String> {
         val s = season.toString().padStart(2, '0')
         val e = episode.toString().padStart(2, '0')
-        return listOf("פרק $episode", "פרק $e", "S${s}E$e", "פ$episode", "ע${season}פ$episode", "Episode $episode").distinct()
+        return listOf("פרק $episode", "פרק $e", "פרק$episode", "פרק$e", "S${s}E$e", "פ$episode", "ע${season}פ$episode", "Episode $episode").distinct()
     }
 
     /** The names to ask Telegram for by themselves, the best first. */
@@ -120,6 +120,7 @@ internal object TgNames {
                 out += "$written $code"
             }
             if (i == 0) {
+                out += "$n עונה$season פרק$episode"
                 out += "$n ע$season פ$episode"
                 out += "$n ע${season}פ$episode"
                 if (season < 10 || episode < 10) out += "$n ע${season.toString().padStart(2, '0')} פ${episode.toString().padStart(2, '0')}"
