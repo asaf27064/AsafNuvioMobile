@@ -18,6 +18,16 @@ internal object TgNames {
         "ראשון", "ראשונה", "שני", "שנייה", "שניה", "שלישי", "שלישית", "א", "ב", "ג"
     )
 
+    /** What a channel's name may hold beside its series' name, and still be that series' own channel. */
+    private val CHANNEL_WORDS = setOf(
+        "עונה", "עונות", "פרק", "פרקים", "כל", "הפרקים", "העונות", "סדרה", "הסדרה", "סדרת", "ערוץ", "קבוצת", "קבוצה", "מלא", "מלאה", "המלאה", "מלאים",
+        "לצפייה", "ישירה", "תרגום", "מובנה", "מתורגם", "מתורגמת", "מדובב", "מדובבת", "עברית", "בעברית", "איכות", "באיכות", "גבוהה", "חדש", "חדשה", "עד",
+        "ראשונה", "שנייה", "שניה", "שלישית", "רביעית", "חמישית", "שישית", "א", "ב", "ג", "ד", "ה", "ו",
+        "season", "seasons", "episode", "episodes", "series", "complete", "full", "all", "official", "hebsub", "hebdub", "heb", "sub", "hebrew",
+        "hd", "fhd", "uhd", "4k", "web", "dl", "tv", "vod", "כאן", "קשת", "רשת", "הוט", "יס", "hot", "yes"
+    )
+    private val CHANNEL_NUMBER = Regex("""[0-9]{1,4}p?|s[0-9]{1,2}|ע[0-9]{1,2}""")
+
     private fun hebrew(s: String) = s.any { it in 'א'..'ת' }
     private fun latin(s: String) = s.any { it in 'a'..'z' || it in 'A'..'Z' }
 
@@ -37,22 +47,50 @@ internal object TgNames {
     /** Every written form of the full names (for the local index and [Known]). */
     fun full(names: List<String>): List<String> = names.flatMap(::forms).distinct()
 
-    /** What a title's videos are recognized by; made once per title. */
-    class Known(names: List<String>, private val year: Int?) {
+    /**
+     * What a title's videos are recognized by; made once per title. [others] are names of other titles: one that holds
+     * this title's name in it ("Law & Order: Special Victims Unit") is not this title.
+     */
+    class Known(names: List<String>, private val year: Int?, others: List<String> = emptyList()) {
         val full: List<String> = full(names)
+        private val longer: List<String> = others.flatMap(::forms).distinct().filter { o ->
+            full.any { " $it " in " $o " && extra(o, it).let { e -> "season" !in e && "עונה" !in e && e.any { w -> w !in CHANNEL_WORDS && !YEAR.matches(w) } } } &&
+                full.none { " $o " in " $it " }
+        }.sortedByDescending { it.length }
+        /** "Mission Impossible 7 Dead Reckoning": a film's number put in the middle of its name. */
+        private val numbered: List<Regex> = full.map { it.split(' ') }.filter { it.size >= 4 }.flatMap { w ->
+            (2..w.size - 2).map { i -> Regex(" " + Regex.escape(w.take(i).joinToString(" ")) + " [1-9][0-9]? " + Regex.escape(w.drop(i).joinToString(" ")) + " ") }
+        }
         private val seconds: List<String> = names.mapNotNull(::secondPart).flatMap(::forms).distinct() - full.toSet()
         private val words: List<List<String>> = full.map { it.split(' ') }.filter { it.size >= 3 }
 
         /** True when [raw] (a file's name and caption) carries the title's name. */
         fun isIn(raw: String, series: Boolean): Boolean {
-            val texts = forms(raw).map { " $it " }
+            val texts = forms(raw).map { text -> longer.fold(" $text ") { t, other -> t.replace(" $other ", " ") } }
             fun has(name: String) = texts.any { " $name " in it }
             if (full.any(::has)) return true
             // An episode is also known by its number, so a looser name is enough: the second part, or all the words in any order.
             if (series) return seconds.any(::has) || words.any { all -> texts.any { t -> all.all { " $it " in t } } }
+            if (numbered.any { r -> texts.any { r.containsMatchIn(it) } }) return true
             // A film by its second part: only a long one, next to the film's own year.
             return year != null && YEAR.findAll(raw).any { it.value.toInt() == year } && seconds.any { it.count { c -> c == ' ' } >= 2 && has(it) }
         }
+
+        /** True for a series' own channel: its name, and nothing else but words such as "עונה 2" or "כל הפרקים". */
+        fun isOwnChannel(channel: String): Boolean = forms(channel).any { form ->
+            val words = form.map { if (it.isLetterOrDigit()) it else ' ' }.joinToString("").split(' ').filter { it.isNotEmpty() }.joinToString(" ")
+            full.any { name -> " $name " in " $words " && extra(words, name).all { it in CHANNEL_WORDS || CHANNEL_NUMBER.matches(it) || it in full } }
+        }
+    }
+
+    private fun extra(longer: String, name: String): List<String> =
+        " $longer ".replaceFirst(" $name ", " ").split(' ').filter { it.isNotEmpty() }
+
+    /** What to ask for inside a series' own channel, where a file is often only "פרק 1". */
+    fun inChannel(season: Int, episode: Int): List<String> {
+        val s = season.toString().padStart(2, '0')
+        val e = episode.toString().padStart(2, '0')
+        return listOf("פרק $episode", "פרק $e", "S${s}E$e", "פ$episode", "ע${season}פ$episode", "Episode $episode").distinct()
     }
 
     /** The names to ask Telegram for by themselves, the best first. */
@@ -84,6 +122,7 @@ internal object TgNames {
             if (i == 0) {
                 out += "$n ע$season פ$episode"
                 out += "$n ע${season}פ$episode"
+                if (season < 10 || episode < 10) out += "$n ע${season.toString().padStart(2, '0')} פ${episode.toString().padStart(2, '0')}"
                 if (season == 1) out += "$n פרק $episode"
             }
         }

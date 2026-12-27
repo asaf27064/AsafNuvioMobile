@@ -64,4 +64,17 @@ class TgEpisodesTest {
         for (n in listOf("x s02e01", "x עונה 2 פרק 1", "x season 2 episode 1", "x פרק 1 עונה 2", "x s02 ep01")) assertTrue(TgEpisodes.isEpisode(n), n)
         for (n in listOf("dune part two 2024 1080p", "חולית חלק 2 2024", "ocean s 11", "se7en 1995")) assertFalse(TgEpisodes.isEpisode(n), n)
     }
+
+    @Test
+    fun aFileThatOnlyTheChannelExplains() {
+        assertTrue(TgEpisodes.matchesInChannel("לא קרה כלום עונה 2", "פרק 1 mp4", 2, 1))
+        assertFalse(TgEpisodes.matchesInChannel("לא קרה כלום עונה 2", "פרק 1 mp4", 1, 1))
+        assertFalse(TgEpisodes.matchesInChannel("לא קרה כלום עונה 2", "פרק 10 mp4", 2, 1))
+        assertTrue(TgEpisodes.matchesInChannel("לא קרה כלום", "פרק 1", 1, 1))
+        assertFalse(TgEpisodes.matchesInChannel("לא קרה כלום", "פרק 1", 2, 1))
+        assertTrue(TgEpisodes.matchesInChannel("לא קרה כלום", "s02e01 1080p", 2, 1))
+        assertFalse(TgEpisodes.matchesInChannel("לא קרה כלום עונה 2", "עונה 3 פרק 1", 2, 1))
+        assertFalse(TgEpisodes.matchesInChannel("לא קרה כלום עונות 1 2", "פרק 1", 1, 1))
+        assertTrue(TgEpisodes.matchesInChannel("לא קרה כלום עונה 2", "פרקים 1 2", 2, 2))
+    }
 }

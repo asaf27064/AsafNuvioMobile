@@ -47,7 +47,7 @@ class TgNamesTest {
     fun everyWayOfWritingAnEpisodeIsAskedFor() {
         assertEquals(
             listOf(
-                "לא קרה כלום עונה 2 פרק 1", "לא קרה כלום S02E01", "לא קרה כלום ע2 פ1", "לא קרה כלום ע2פ1", "Nothing Happened S02E01"
+                "לא קרה כלום עונה 2 פרק 1", "לא קרה כלום S02E01", "לא קרה כלום ע2 פ1", "לא קרה כלום ע2פ1", "לא קרה כלום ע02 פ01", "Nothing Happened S02E01"
             ),
             TgNames.episode(listOf("לא קרה כלום", "Nothing Happened"), 2, 1)
         )
@@ -61,6 +61,35 @@ class TgNamesTest {
     @Test
     fun aNameWithAnApostropheIsAskedForBothWays() =
         assertEquals(listOf("Greys Anatomy S02E03", "Grey's Anatomy S02E03"), TgNames.episode(listOf("Grey's Anatomy"), 2, 3))
+
+    @Test
+    fun anotherTitleWithThisNameInItIsNotThisOne() {
+        val law = TgNames.Known(listOf("Law & Order"), null, listOf("Law & Order: Special Victims Unit", "Law & Order", "Law & Order Season 2"))
+        assertFalse(law.isIn("Law.and.Order.Special.Victims.Unit.S01E01", true))
+        assertTrue(law.isIn("Law.and.Order.S01E01", true))
+        assertTrue(law.isIn("Law and Order season 2 episode 1", true))
+        assertTrue(law.isIn("Law & Order S01E01 from the makers of Law & Order: Special Victims Unit", true))
+        val unit = TgNames.Known(listOf("Law & Order: Special Victims Unit"), null, listOf("Law & Order"))
+        assertTrue(unit.isIn("Law.and.Order.Special.Victims.Unit.S01E01", true))
+        assertFalse(TgNames.Known(listOf("Frozen"), 2013, listOf("Frozen II", "Frozen 2")).isIn("Frozen 2 1080p", false))
+    }
+
+    @Test
+    fun aFilmWithItsNumberInTheMiddle() {
+        val film = known("Mission: Impossible - Dead Reckoning", year = 2023)
+        assertTrue(film.isIn("Mission.Impossible.7.Dead.Reckoning.1080p", false))
+        assertFalse(film.isIn("Mission.Impossible.2.1080p", false))
+    }
+
+    @Test
+    fun aSeriesOwnChannel() {
+        val show = known("לא קרה כלום", "Nothing Happened")
+        assertTrue(show.isOwnChannel("לא קרה כלום"))
+        assertTrue(show.isOwnChannel("📺 לא קרה כלום | עונה 2 - כל הפרקים HD"))
+        assertFalse(show.isOwnChannel("לא קרה כלום בחדשות"))
+        assertFalse(show.isOwnChannel("סדרות ישראליות"))
+        assertFalse(known("Law & Order").isOwnChannel("Law & Order SVU"))
+    }
 
     @Test
     fun theNamesToAskFor() {

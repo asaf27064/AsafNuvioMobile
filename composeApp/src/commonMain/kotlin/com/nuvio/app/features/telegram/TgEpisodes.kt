@@ -52,6 +52,19 @@ internal object TgEpisodes {
         return season == 1 && !ANY_SEASON.containsMatchIn(text) && Regex(e).containsMatchIn(text)
     }
 
+    /**
+     * The same for a file in a series' own channel ([channel] and [text] normalized): the channel may be what names the
+     * season ("הבורר עונה 2" with files "פרק 1"). A file that names a season is read by itself.
+     */
+    fun matchesInChannel(channel: String, text: String, season: Int, episode: Int): Boolean {
+        if (ANY_SEASON.containsMatchIn(text)) return matches(" $text ", season, episode)
+        val named = ANY_SEASON.findAll(" $channel ").count()
+        // Several seasons in one channel and a file that does not say which: not known.
+        if (named > 1 || Regex("""(?<![א-ת])ה?עונות(?![א-ת])|(?<![a-z])seasons(?![a-z])""").containsMatchIn(channel)) return false
+        if (if (named == 1) !Regex(seasonOf(season)).containsMatchIn(" $channel ") else season != 1) return false
+        return Regex(episodeOf(episode)).containsMatchIn(" $text ") || inRun(" עונה $season $text ", seasonOf(season), episode)
+    }
+
     private val SEASON_THEN_EPISODE = Regex("""$SEASON_NAME[0-9]{1,2}(?![0-9]).{0,20}?$EPISODE_NAME[0-9]""")
 
     /** The Hebrew word or letter for a number up to ten, after a space ("פרק ראשון", "עונה ב"); nothing above it. */
