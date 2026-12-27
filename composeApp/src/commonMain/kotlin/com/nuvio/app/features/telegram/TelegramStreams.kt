@@ -241,7 +241,7 @@ internal object TelegramStreams {
         val name = c.fileName.ifBlank { c.text.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().take(80) }
         return StreamItem(
             name = listOfNotNull(if (tagged) "📌 $SOURCE_NAME" else SOURCE_NAME, c.quality).joinToString(" "),
-            description = listOf(name, chat).filter { it.isNotBlank() }.joinToString("\n"),
+            description = listOf(TgMarks.of(c.fileName, c.text.substringAfter('\n', "")), name, chat).filter { it.isNotBlank() }.joinToString("\n"),
             url = TgStreamServer.urlFor(c.fileId, c.fileName.ifBlank { "video.mp4" }, c.chatId, c.messageId),
             sourceName = SOURCE_NAME,
             addonName = SOURCE_NAME,
