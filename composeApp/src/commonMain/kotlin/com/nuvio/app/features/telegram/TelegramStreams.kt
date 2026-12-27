@@ -41,7 +41,6 @@ internal object TelegramStreams {
     private val YEAR = Regex("""(?<![0-9])(19|20)[0-9]{2}(?![0-9])""")
     private val HEBREW = Regex("""[א-ת]""")
     private val LATIN = Regex("""[A-Za-z]""")
-    private val EPISODE_MARK = Regex("""(?<![a-z0-9])s[0-9]{1,2}\s*e[0-9]{1,3}(?![0-9])|עונה\s*[0-9]+.{0,20}?פרק""")
     private val NIQQUD = Regex("""[֑-ׇ]""")
     private val SEPARATORS = Regex("""[\s._\-–—\[\](){}+,:;'"!?/\\|׳״`~@#&*=<>]+""")
     private val json = Json { ignoreUnknownKeys = true }
@@ -78,10 +77,13 @@ internal object TelegramStreams {
         val (found, tagged) = withTimeoutOrNull(SEARCH_BUDGET_MS) {
             coroutineScope {
                 val byName = title.queries.flatMap { q -> FILTERS.map { f -> async { bounded { searchAll(q, f, if (series) 2 else 1) } } } }
+                // This episode by itself: Telegram answers newest first, so a season's first episode is behind all that was posted since.
+                val byEpisode = if (!series || s == null || e == null) emptyList() else
+                    TgEpisodes.queries(title.names, s, e).flatMap { q -> FILTERS.map { f -> async { bounded { searchAll(q, f, 1) } } } }
                 val byTag = ids.map { id -> async { bounded { taggedVideos(id) } } }
                 // The local index (TgIndex): videos Telegram's search does not find by their words.
                 val byIndex = async { bounded { fromIndex(title, series, s, e) } }
-                (byIndex.await() + byName.awaitAll().flatten()) to byTag.awaitAll().flatten()
+                (byIndex.await() + byEpisode.awaitAll().flatten() + byName.awaitAll().flatten()) to byTag.awaitAll().flatten()
             }
         } ?: (emptyList<JsonObject>() to emptyList())
 
@@ -287,29 +289,11 @@ internal object TelegramStreams {
     private fun matches(rawText: String, title: TitleNames, series: Boolean, season: Int?, episode: Int?): Boolean {
         val text = " ${normalize(rawText)} "
         if (title.normalized.none { text.contains(" $it ") }) return false
-        if (series) return episodeMatches(text, season ?: return false, episode ?: return false)
-        if (EPISODE_MARK.containsMatchIn(text)) return false
+        if (series) return TgEpisodes.matches(text, season ?: return false, episode ?: return false)
+        if (TgEpisodes.isEpisode(text)) return false
         val year = title.year ?: return true
         val years = YEAR.findAll(text).mapNotNull { it.value.toIntOrNull() }.filter { it in 1920..2100 }.toList()
         return years.isEmpty() || years.any { kotlin.math.abs(it - year) <= 1 }
-    }
-
-    private fun episodeMatches(text: String, season: Int, episode: Int): Boolean {
-        val s = season.toString()
-        val e = episode.toString()
-        val exact = listOf(
-            Regex("""(?<![a-z0-9])s0*$s\s*e0*$e(?![0-9])"""),
-            Regex("""(?<![0-9])0*${s}x0*$e(?![0-9])"""),
-            Regex("""עונה\s*0*$s(?![0-9]).{0,20}?פרק\s*0*$e(?![0-9])"""),
-            Regex("""(?<![א-ת])ע\s*0*$s\s*פ\s*0*$e(?![0-9])"""),
-        )
-        if (exact.any { it.containsMatchIn(text) }) return true
-        // "פרק 5" / "episode 5" with no season named: only for season 1.
-        val anySeason = Regex("""(?<![a-z0-9])s[0-9]{1,2}\s*e[0-9]|עונה\s*[0-9]|(?<![0-9])[0-9]{1,2}x[0-9]{1,3}(?![0-9])""")
-        if (season == 1 && !anySeason.containsMatchIn(text)) {
-            return Regex("""(?<![a-zא-ת])(?:פרק|episode|ep|e)\s*0*$e(?![0-9])""").containsMatchIn(text)
-        }
-        return false
     }
 
     private fun qualityOf(text: String, height: Int): Pair<String?, Int> {
