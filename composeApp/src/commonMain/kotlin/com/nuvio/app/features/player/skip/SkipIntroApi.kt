@@ -137,7 +137,7 @@ internal object SkipIntroApi {
 
     // --- ARM API (ID resolution) ---
 
-    suspend fun resolveImdbToAll(imdbId: String, onFailure: () -> Unit = {}): List<ArmEntry> {
+    suspend fun resolveImdbToAll(imdbId: String): List<ArmEntry> {
         val url = "${ARM_BASE}imdb?id=$imdbId&include=myanimelist,anilist,kitsu"
         return try {
             val text = httpGetText(url)
@@ -145,72 +145,66 @@ internal object SkipIntroApi {
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            onFailure()
             emptyList()
         }
     }
 
-    suspend fun resolveMalToImdb(malId: String, onFailure: () -> Unit = {}): ArmEntry? {
+    suspend fun resolveMalToImdb(malId: String): ArmEntry? {
         val url = "${ARM_BASE}ids?source=myanimelist&id=$malId&include=imdb"
         return try {
             val text = httpGetText(url)
-            json.decodeFromString<ArmEntry?>(text)
+            json.decodeFromString<ArmEntry>(text)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            onFailure()
             null
         }
     }
 
-    suspend fun resolveMalToAnilist(malId: String, onFailure: () -> Unit = {}): ArmEntry? {
+    suspend fun resolveMalToAnilist(malId: String): ArmEntry? {
         val url = "${ARM_BASE}ids?source=myanimelist&id=$malId&include=anilist"
         return try {
             val text = httpGetText(url)
-            json.decodeFromString<ArmEntry?>(text)
+            json.decodeFromString<ArmEntry>(text)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            onFailure()
             null
         }
     }
 
-    suspend fun resolveKitsuToMal(kitsuId: String, onFailure: () -> Unit = {}): ArmEntry? {
+    suspend fun resolveKitsuToMal(kitsuId: String): ArmEntry? {
         val url = "${ARM_BASE}ids?source=kitsu&id=$kitsuId&include=myanimelist"
         return try {
             val text = httpGetText(url)
-            json.decodeFromString<ArmEntry?>(text)
+            json.decodeFromString<ArmEntry>(text)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            onFailure()
             null
         }
     }
 
-    suspend fun resolveKitsuToAnilist(kitsuId: String, onFailure: () -> Unit = {}): ArmEntry? {
+    suspend fun resolveKitsuToAnilist(kitsuId: String): ArmEntry? {
         val url = "${ARM_BASE}ids?source=kitsu&id=$kitsuId&include=anilist"
         return try {
             val text = httpGetText(url)
-            json.decodeFromString<ArmEntry?>(text)
+            json.decodeFromString<ArmEntry>(text)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            onFailure()
             null
         }
     }
 
-    suspend fun resolveKitsuToImdb(kitsuId: String, onFailure: () -> Unit = {}): ArmEntry? {
+    suspend fun resolveKitsuToImdb(kitsuId: String): ArmEntry? {
         val url = "${ARM_BASE}ids?source=kitsu&id=$kitsuId&include=imdb"
         return try {
             val text = httpGetText(url)
-            json.decodeFromString<ArmEntry?>(text)
+            json.decodeFromString<ArmEntry>(text)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            onFailure()
             null
         }
     }

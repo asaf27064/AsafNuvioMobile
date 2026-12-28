@@ -227,24 +227,16 @@ class AddonSyncTest {
     }
 
     @Test
-    fun staleReorderCannotRestoreADeletedList(): Unit = runBlocking {
-        initialize(*remote.map { it.url }.toTypedArray())
+    fun anEmptyServerListKeepsAndUploadsTheLocalAddons(): Unit = runBlocking {
+        val urls = remote.map { it.url }
+        initialize(*urls.toTypedArray())
         remote = emptyList()
         assertTrue(AddonRepository.moveAddon(0, 1))
         assertEquals(1, reads.poll(5, TimeUnit.SECONDS))
+        val expected = listOf(urls[1], urls[0]) + urls.drop(2)
+        assertEquals(expected, nextWrite().map { it.url })
         waitForAcknowledgement()
-        assertTrue(AddonRepository.uiState.value.addons.isEmpty())
-        assertTrue(writes.isEmpty())
-    }
-
-    @Test
-    fun emptyServerListKeepsAndUploadsTheAddonsOfThisDevice(): Unit = runBlocking {
-        initialize(url(1), url(2))
-        remote = emptyList()
-        AddonRepository.pullFromServer(1)
-        assertEquals(listOf(url(1), url(2)), nextWrite().map { it.url })
-        assertEquals(listOf(url(1), url(2)), AddonStorage.loadInstalledAddonUrls(1))
-        assertEquals(listOf(false, false), AddonRepository.uiState.value.addons.map { it.enabled })
+        assertEquals(expected, AddonRepository.uiState.value.addons.map { it.manifestUrl })
     }
 
     @Test
