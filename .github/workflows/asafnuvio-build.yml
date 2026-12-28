@@ -197,6 +197,9 @@ jobs:
           # values in gradle.properties (12-16 GB) made the larger Enhanced link die on this machine without a log.
           {
             echo ""
+            # The app itself knows the release name (an.N), as on Android: with the stamped x.y.N alone it took itself for
+            # newer than every release and never offered an update.
+            echo "nuvio.app.versionName=${name}"
             echo "org.gradle.jvmargs=-Xmx1536M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC"
             echo "kotlin.daemon.jvmargs=-Xmx768M"
             echo "kotlin.native.jvmArgs=-Xmx5632M -XX:+UseG1GC"
