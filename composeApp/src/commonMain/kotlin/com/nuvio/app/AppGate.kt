@@ -190,7 +190,8 @@ internal fun AppGate(
         StartupPreloader.awaitIfStarted()
         startupDataReady = true
     }
-    var introDismissed by remember { mutableStateOf(!playLaunchIntro) }
+    // AsafNuvio: our own intro covers the start too, though the animated Nuvio logo is not played.
+    var introDismissed by remember { mutableStateOf(introHoldElapsed) }
     LaunchedEffect(introHoldElapsed, gateScreen) {
         if (introHoldElapsed && gateScreen != AppGateScreen.Loading.name && !introDismissed) {
             introDismissed = true
@@ -727,7 +728,7 @@ internal fun AppGate(
                             }
                         }
                     },
-                playIntro = true,
+                playIntro = playLaunchIntro,
                 onIntroFinished = { introHoldElapsed = true },
             )
         }
