@@ -41,6 +41,7 @@ object AddonRepository {
     val uiState: StateFlow<AddonsUiState> = _uiState.asStateFlow()
 
     private var initialized = false
+    private var pulledFromServer = false
     private var sync = AddonSync(1, null)
     private val activeRefreshJobs = AddonRefreshJobs()
     private var pushJob: Job? = null
@@ -56,6 +57,7 @@ object AddonRepository {
         val storedUrls = dedupeManifestUrls(AddonStorage.loadInstalledAddonUrls(profileId))
         val enabled = AddonStorage.loadAddonEnabledStates(profileId)
             .mapKeys { (url, _) -> ensureManifestSuffix(url) }
+        InAppLogger.info("Addons/Repository", "initialize profile=$profileId localAddons=${storedUrls.size}")
         applyRows(storedUrls.map { AddonRow(it, enabled = enabled[it] ?: true) })
     }
 
@@ -64,6 +66,7 @@ object AddonRepository {
     }
 
     fun clearLocalState() = synchronized(stateLock) {
+        InAppLogger.info("Addons/Repository", "clear local in-memory state")
         reset(AddonSync(1, null))
     }
 
@@ -73,6 +76,7 @@ object AddonRepository {
         activeRefreshJobs.cancelAll()
         sync = target
         initialized = false
+        pulledFromServer = false
         _uiState.value = AddonsUiState()
         _pendingTrackingConsent.value = null
     }
@@ -80,6 +84,10 @@ object AddonRepository {
     private fun selectSync(profileId: Int) {
         val account = currentAddonAccount()
         if (sync.profileId != profileId || sync.account != account) {
+            InAppLogger.info(
+                "Addons/Repository",
+                "profile changed profile=$profileId previous=${sync.profileId}",
+            )
             reset(AddonSync(profileId, account))
         }
     }
@@ -94,7 +102,15 @@ object AddonRepository {
             loadLocalAddons()
             sync
         }
-        syncAddons(target, pendingOnly = false)
+        InAppLogger.info("Addons/Repository", "pullFromServer profile=${target.profileId}")
+        try {
+            syncAddons(target, pendingOnly = false)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            InAppLogger.error("Addons/Repository", "pullFromServer failed: ${InAppLogger.throwableSummary(error)}")
+            throw error
+        }
     }
 
     private suspend fun syncAddons(target: AddonSync, pendingOnly: Boolean): Unit = syncMutex.withLock {
@@ -106,13 +122,18 @@ object AddonRepository {
         val (rows, count) = synchronized(stateLock) {
             if (!isCurrent(target)) return
             val edits = target.pending
-            // An empty server list with nothing edited here keeps this device's add-ons and uploads them.
-            val base = if (remote.isEmpty() && edits.isEmpty()) localRows() else remote
-            val merged = base.applyEdits(edits)
+            val local = localRows()
+            val keepsLocal = remote.isEmpty() && local.isNotEmpty()
+            val migratesLocal = keepsLocal && !pulledFromServer
+            val merged = if (keepsLocal) local else remote.applyEdits(edits)
+            InAppLogger.info(
+                "Addons/Repository",
+                "sync serverRows=${remote.size} localRows=${local.size} edits=${edits.size} keepsLocal=$keepsLocal",
+            )
             applyRows(merged)
             persist()
-            InAppLogger.info("Addons/Repository", "pull applied=${merged.size} server=${remote.size} edits=${edits.size}")
-            if ((edits.isEmpty() && base === remote) || isUsingPrimaryAddonsFromSecondaryProfile()) return
+            pulledFromServer = true
+            if ((edits.isEmpty() && !migratesLocal) || isUsingPrimaryAddonsFromSecondaryProfile()) return
             if (merged == remote) {
                 target.acknowledge(edits.size)
                 return
@@ -122,14 +143,18 @@ object AddonRepository {
 
         currentCoroutineContext().ensureActive()
         if (!target.push(rows)) return
-        InAppLogger.info("Addons/Repository", "push success count=${rows.size}")
+        InAppLogger.info("Addons/Repository", "pushToServer success count=${rows.size}")
         synchronized(stateLock) {
             if (isCurrent(target)) target.acknowledge(count)
         }
     }
 
-    private fun localRows(): List<AddonRow> = _uiState.value.addons.map {
-        AddonRow(it.manifestUrl, it.userSetName ?: it.manifest?.name.orEmpty(), enabled = it.enabled)
+    private fun localRows(): List<AddonRow> = _uiState.value.addons.map { addon ->
+        AddonRow(
+            url = addon.manifestUrl,
+            name = addon.userSetName ?: addon.manifest?.name,
+            enabled = addon.enabled,
+        )
     }
 
     private fun applyRows(rows: List<AddonRow>) {
@@ -182,22 +207,30 @@ object AddonRepository {
 
     suspend fun addAddon(rawUrl: String): AddAddonResult {
         if (isUsingPrimaryAddonsFromSecondaryProfile()) {
+            InAppLogger.warn("Addons/Repository", "addAddon blocked because active profile uses primary addons")
             return AddAddonResult.Error(getString(Res.string.profile_primary_addons_required))
         }
         val target = synchronized(stateLock) { sync }
         val manifestUrl = try {
             normalizeManifestUrl(rawUrl)
         } catch (error: IllegalArgumentException) {
+            InAppLogger.warn(
+                "Addons/Repository",
+                "addAddon invalid url=${InAppLogger.redactUrl(rawUrl)} error=${error.message.orEmpty()}",
+            )
             return AddAddonResult.Error(error.message ?: getString(Res.string.addon_invalid_url))
         }
 
         if (_uiState.value.addons.any { it.manifestUrl == manifestUrl }) {
+            InAppLogger.warn("Addons/Repository", "addAddon duplicate url=${InAppLogger.redactUrl(manifestUrl)}")
             return AddAddonResult.Error(getString(Res.string.addon_already_installed))
         }
 
         val manifest = try {
             withContext(Dispatchers.Default) {
+                InAppLogger.info("Addons/Manifest", "GET ${InAppLogger.redactUrl(manifestUrl)} reason=add")
                 val payload = fetchAddonResponseText(manifestUrl)
+                InAppLogger.info("Addons/Manifest", "GET ${InAppLogger.redactUrl(manifestUrl)} ok chars=${payload.length} reason=add")
                 AddonManifestParser.parse(
                     manifestUrl = manifestUrl,
                     payload = payload,
@@ -226,7 +259,7 @@ object AddonRepository {
                 else -> {
                     _uiState.update { it.copy(addons = it.addons + ManagedAddon(url, manifest)) }
                     edited(AddonEdit.Install(url, manifest.name))
-                    InAppLogger.info("Addons/Repository", "added name=${manifest.name} url=${InAppLogger.redactUrl(url)}")
+                    InAppLogger.info("Addons/Repository", "addAddon success name=${manifest.name} url=${InAppLogger.redactUrl(url)}")
                     return AddAddonResult.Success(manifest)
                 }
             }
@@ -239,8 +272,8 @@ object AddonRepository {
         _uiState.update { state ->
             state.copy(addons = state.addons.filterNot { it.manifestUrl == manifestUrl })
         }
+        InAppLogger.info("Addons/Repository", "removeAddon url=${InAppLogger.redactUrl(manifestUrl)}")
         edited(AddonEdit.Remove(manifestUrl))
-        InAppLogger.info("Addons/Repository", "removed url=${InAppLogger.redactUrl(manifestUrl)}")
     }
 
     fun moveAddon(fromIndex: Int, toIndex: Int): Boolean = synchronized(stateLock) {
@@ -267,15 +300,17 @@ object AddonRepository {
                 if (it.manifestUrl == manifestUrl) it.copy(enabled = enabled) else it
             })
         }
+        InAppLogger.info("Addons/Repository", "setAddonEnabled enabled=$enabled url=${InAppLogger.redactUrl(manifestUrl)}")
         edited(AddonEdit.SetEnabled(manifestUrl, enabled))
-        InAppLogger.info("Addons/Repository", "enabled=$enabled url=${InAppLogger.redactUrl(manifestUrl)}")
         if (enabled && existing.manifest == null && !existing.isRefreshing) refreshAddon(manifestUrl)
     }
 
     private fun canEdit(): Boolean = isCurrent(sync) && !isUsingPrimaryAddonsFromSecondaryProfile()
 
     fun refreshAll() {
-        _uiState.value.addons.filter { it.enabled }.distinctBy { it.manifestUrl }.forEach { addon ->
+        val enabledAddons = _uiState.value.addons.filter { it.enabled }.distinctBy { it.manifestUrl }
+        InAppLogger.info("Addons/Repository", "refreshAll enabledCount=${enabledAddons.size}")
+        enabledAddons.forEach { addon ->
             refreshAddon(
                 manifestUrl = addon.manifestUrl,
                 forceRefresh = true,
@@ -312,6 +347,7 @@ object AddonRepository {
                         } else {
                             result.fold(
                                 onSuccess = { manifest ->
+                                    InAppLogger.info("Addons/Manifest", "refresh success name=${manifest.name} url=${InAppLogger.redactUrl(manifestUrl)}")
                                     addon.copy(
                                         manifest = manifest,
                                         isRefreshing = false,
@@ -361,8 +397,8 @@ object AddonRepository {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
+                InAppLogger.error("Addons/Repository", "pushToServer failed: ${InAppLogger.throwableSummary(error)}")
                 log.e(error) { "Failed to sync add-on edits for profile ${target.profileId}" }
-                InAppLogger.error("Addons/Repository", "push failed: ${InAppLogger.throwableSummary(error)}")
             }
         }
     }

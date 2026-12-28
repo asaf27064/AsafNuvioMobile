@@ -484,7 +484,6 @@ internal fun PlayerScreenRuntime.BindPlayerRuntimeEffects() {
     BindPlayerUiVisibilityEffects()
     BindPlayerMetadataAndSkipEffects()
     BindPartyEffects()
-    BindDiscordRpcEffects()
 
     DisposableEffect(activeSourceUrl) {
         val effectSourceUrl = activeSourceUrl
@@ -575,6 +574,7 @@ private fun PlayerScreenRuntime.BindPlayerUiVisibilityEffects() {
         snapshotSignals.isLoading,
         showParentalGuide,
         showSpeedPanel,
+        showSleepTimerPanel,
         showToolbarCustomizer,
         errorMessage,
     ) {
@@ -586,6 +586,7 @@ private fun PlayerScreenRuntime.BindPlayerUiVisibilityEffects() {
             playbackSnapshot.isLoading ||
             showParentalGuide ||
             showSpeedPanel ||
+            showSleepTimerPanel ||
             showToolbarCustomizer ||
             errorMessage != null
         ) {
@@ -976,6 +977,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
             when {
                 // Only the party host advances episodes, so guests get neither autoplay nor the prompt.
                 isPartyControlLocked -> Unit
+                sleepTimer == PlayerSleepTimer.EndOfEpisode -> Unit
                 shouldEnterStillWatchingPrompt(
                     stillWatchingEnabled = playerSettingsUiState.stillWatchingEnabled,
                     autoPlayNextEpisodeEnabled = autoPlayNextEpisode,

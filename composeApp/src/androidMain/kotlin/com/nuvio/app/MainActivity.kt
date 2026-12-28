@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.nuvio.app.core.auth.AuthStorage
@@ -18,6 +19,7 @@ import com.nuvio.app.core.diagnostics.SentryInitializer
 import com.nuvio.app.core.deeplink.handleAppUrl
 import com.nuvio.app.core.poster.CustomPosterUrlStorage
 import com.nuvio.app.core.storage.PlatformLocalAccountDataCleaner
+import com.nuvio.app.core.storage.RetiredDiscordLogin
 import com.nuvio.app.core.startup.StartupPreloader
 import com.nuvio.app.core.sync.SyncClientIdentityStorage
 import com.nuvio.app.core.ui.CardDepthStyleStorage
@@ -30,7 +32,6 @@ import com.nuvio.app.features.addons.AddonStorage
 import com.nuvio.app.features.collection.CollectionMobileSettingsStorage
 import com.nuvio.app.features.collection.CollectionStorage
 import com.nuvio.app.features.debrid.DebridSettingsStorage
-import com.nuvio.app.features.discord.DiscordRpcStorage
 import com.nuvio.app.features.downloads.DownloadNetworkGuard
 import com.nuvio.app.features.downloads.DownloadsLiveStatusPlatform
 import com.nuvio.app.features.downloads.DownloadsPlatformDownloader
@@ -107,6 +108,8 @@ import kotlinx.coroutines.launch
 open class MainActivity : AppCompatActivity() {
     private val startupScope = MainScope()
     private var contentReady = false
+    private var launchAnimationLoading = false
+    private val onLaunchAnimationLoading: (Boolean) -> Unit = { launchAnimationLoading = it }
 
     private fun applyEdgeToEdge() {
         enableEdgeToEdge(
@@ -185,7 +188,7 @@ open class MainActivity : AppCompatActivity() {
         PlatformWeTrakrSyncStorage.initialize(applicationContext)
         PlatformPublicMetaDbAuthPersistence.initialize(applicationContext)
         PlatformPublicMetaDbSyncStorage.initialize(applicationContext)
-        DiscordRpcStorage.initialize(applicationContext)
+        RetiredDiscordLogin.initialize(applicationContext)
         SimklAuthStorage.initialize(applicationContext)
         SimklSyncStorage.initialize(applicationContext)
         LibraryDisplaySettingsStorage.initialize(applicationContext)
@@ -215,7 +218,7 @@ open class MainActivity : AppCompatActivity() {
         PlatformLocalAccountDataCleaner.initialize(applicationContext)
         EpisodeReleaseNotificationPlatform.initialize(applicationContext)
         EpisodeReleaseNotificationPlatform.bindActivity(this)
-        splashScreen.setKeepOnScreenCondition { !contentReady }
+        splashScreen.setKeepOnScreenCondition { !contentReady || launchAnimationLoading }
         splashScreen.setOnExitAnimationListener {
             it.remove()
             applyEdgeToEdge()
@@ -236,8 +239,10 @@ open class MainActivity : AppCompatActivity() {
         setContent {
             val sheetBackdropSource = rememberNuvioBackdrop()
             val sheetBackdrop = remember(sheetBackdropSource) { NuvioSheetBackdrop(sheetBackdropSource) }
-            NuvioSheetBackdropHost(sheetBackdrop = sheetBackdrop) {
-                App()
+            CompositionLocalProvider(LocalLaunchAnimationLoading provides onLaunchAnimationLoading) {
+                NuvioSheetBackdropHost(sheetBackdrop = sheetBackdrop) {
+                    App()
+                }
             }
         }
         contentReady = true

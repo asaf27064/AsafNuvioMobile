@@ -165,8 +165,9 @@ internal val PlayerScreenRuntime.playbackSession: WatchProgressPlaybackSession
  * Position the current source has reached, or null while it is still opening. The initial seek alone
  * does not tell: Android marks it as applied before the video has loaded.
  */
-internal fun PlayerScreenRuntime.reachedPositionMs(): Long? = playbackSnapshot.positionMs.takeIf {
-    it > 0L && initialSeekApplied && playbackSnapshotKey == activePlaybackKey
+internal fun PlayerScreenRuntime.reachedPositionMs(): Long? = playbackSnapshot.itemPositionMs.takeIf {
+    it > 0L && initialSeekApplied && playbackSnapshotKey == activePlaybackKey &&
+        !isShortPlaceholderDuration(playbackSnapshot.durationMs)
 }
 
 /** Starts the next source or engine at [reachedPositionMs], or at the pending resume position if it is null. */
@@ -861,8 +862,7 @@ internal fun PlayerScreenRuntime.switchPlaybackEngine() {
     val target = playerController?.playbackEngine?.switchTarget ?: return
     if (target == AndroidPlaybackEngine.Libmpv && clearKeyHlsNeedsExoPlayer) return
     flushWatchProgress()
-    // The item's own position: a Blu-ray disc counts its clips apart.
-    continueFrom(reachedPositionMs()?.let { playbackSnapshot.itemPositionMs.coerceAtLeast(0L) })
+    continueFrom(reachedPositionMs())
     // Capture the current track selection so it can be restored on the new engine.
     rememberCurrentTrackPreferenceForEngineSwitch(target)
     playbackEngineOverride = target
@@ -907,8 +907,7 @@ internal fun PlayerScreenRuntime.maybeFailoverPlaybackEngine(
     engineFailoverTriggered = true
     engineFailoverSourceIdentity = sourceIdentity
     flushWatchProgress()
-    // The item's own position: a Blu-ray disc counts its clips apart.
-    continueFrom(reachedPositionMs()?.let { playbackSnapshot.itemPositionMs.coerceAtLeast(0L) })
+    continueFrom(reachedPositionMs())
     // Capture the current track selection so it can be restored on the new engine.
     rememberCurrentTrackPreferenceForEngineSwitch(target)
     playbackEngineOverride = target
