@@ -1,5 +1,8 @@
 package com.nuvio.app.features.player
 
+import com.nuvio.app.features.asafnuvio.BuiltInHebrew
+import kotlinx.coroutines.launch
+
 internal val PlayerScreenRuntime.subtitleStyle: SubtitleStyleState
     get() = playerSettingsUiState.subtitleStyle
 
@@ -181,6 +184,7 @@ internal fun PlayerScreenRuntime.refreshTracks() {
     if (selectedSub != null && !useCustomSubtitles) selectedSubtitleIndex = selectedSub.index
     if (!playbackSnapshot.isLoading) {
         hasScannedTextTracksOnce = true
+        tellBuiltInHebrew()
     }
 
     if (selectedAudioIndex != previousAudioIndex && !isUserExplicitSubtitleSelection) {
@@ -209,6 +213,17 @@ internal fun PlayerScreenRuntime.refreshTracks() {
  */
 internal val PlayerScreenRuntime.isTelegramPlay: Boolean
     get() = activeStream?.behaviorHints?.videoHash == "asafnuvio-telegram"
+
+/**
+ * AsafNuvio: the file's own subtitles are known (see [BuiltInHebrew]). The players here list an added subtitle among them, so
+ * nothing is said once one was added or came with the source.
+ */
+private fun PlayerScreenRuntime.tellBuiltInHebrew() {
+    if (!isControllerOnActivePlayback() || useCustomSubtitles || selectedAddonSubtitleId != null || externalSubtitles.isNotEmpty()) return
+    val hebrew = subtitleTracks.any { BuiltInHebrew.isHebrew(it.language, it.label, it.isForced) }
+    val name = BuiltInHebrew.nameToTell(activeStream, hebrew) ?: return
+    scope.launch { BuiltInHebrew.tell(name, contentType) }
+}
 
 private fun PlayerScreenRuntime.tryAutoSelectPreferredSubtitleFromAvailableTracks(
     preferredAudioTargets: List<String>,
