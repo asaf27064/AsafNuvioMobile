@@ -10,6 +10,8 @@ interface NuvioPlayerBridge {
     fun createPlayerViewController(): UIViewController
     fun loadFile(url: String)
     fun setDemuxerLavfOptions(options: String)
+    // libmpv `start` value for the next load, empty for the beginning.
+    fun setNextStart(position: String)
     fun loadFileWithAudio(
         videoUrl: String,
         audioUrl: String?,

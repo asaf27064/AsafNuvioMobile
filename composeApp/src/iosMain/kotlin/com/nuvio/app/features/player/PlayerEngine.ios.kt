@@ -522,6 +522,9 @@ actual fun PlatformPlayerSurface(
     }
 
     // Load file and set initial state
+    val latestInitialPosition = rememberUpdatedState(Triple(initialPositionRequestKey, initialPositionMs, initialProgressFraction))
+    val latestOnInitialPositionHandled = rememberUpdatedState(onInitialPositionHandled)
+    val loadedUrl = remember(bridge) { mutableStateOf<String?>(null) }
     LaunchedEffect(bridge, sourceUrl, sourceAudioUrl, sourceHeaders, clearKeys, externalSubtitles) {
         InAppLogger.info(
             "Player/iOS",
@@ -549,6 +552,13 @@ actual fun PlatformPlayerSurface(
             playbackDrm.mpvDemuxerLavfOptions()
         }
         val playbackSource = moveUrlCredentialsToHeader(sourceUrl, sourceHeaders)
+        // As Android's mpv: the file opens at the resume position. The same source loaded once more goes on from where it is.
+        val (positionKey, positionMs, positionFraction) = latestInitialPosition.value
+        val playedMs = if (loadedUrl.value == sourceUrl) bridge.getPositionMs() else 0L
+        loadedUrl.value = sourceUrl
+        val start = mpvStartPosition(playedMs.takeIf { it > 0L } ?: positionMs, positionFraction)
+        bridge.setNextStart(start)
+        if (positionKey != null && start.isNotEmpty()) latestOnInitialPositionHandled.value(positionKey, true)
         bridge.loadFileWithAudio(
             videoUrl = playbackSource.url,
             audioUrl = sourceAudioUrl,

@@ -39,6 +39,7 @@ final class MPVPlayerBridgeImpl: NSObject, NuvioPlayerBridge {
 
     func loadFile(url: String) { ensurePlayerViewController().loadFile(url) }
     func setDemuxerLavfOptions(options: String) { ensurePlayerViewController().demuxerLavfOptions = options }
+    func setNextStart(position: String) { ensurePlayerViewController().nextStart = position }
     func loadFileWithAudio(videoUrl: String, audioUrl: String?, headersJson: String?, subtitlesJson: String?, lavfOptions: String?) {
         ensurePlayerViewController().loadFile(
             videoUrl,
@@ -341,6 +342,8 @@ private struct PendingLoadRequest {
     let requestHeaders: [String: String]
     let subtitles: [PluginSubtitle]
     let lavfOptions: String
+    /// mpv's `start`: where the file opens. Empty for its beginning.
+    let start: String
     let queuedAtUptime: TimeInterval
 }
 
@@ -386,6 +389,8 @@ final class MPVPlayerViewController: UIViewController {
     private var externallyManagedViewSize: CGSize?
     private var pendingSurfaceLayoutWorkItems: [DispatchWorkItem] = []
     private var pendingLoadRequest: PendingLoadRequest?
+    /// Taken by the next load.
+    var nextStart = ""
     private var startupSubtitles: [PluginSubtitle] = []
     /// mpv's sub-add needs a loaded file. An add-on subtitle selected before that (Nuvio restores
     /// the remembered one as soon as add-ons answer, often while the stream still opens) waits here.
@@ -1232,8 +1237,10 @@ final class MPVPlayerViewController: UIViewController {
             requestHeaders: requestHeaders,
             subtitles: subtitles,
             lavfOptions: lavfOptions,
+            start: nextStart,
             queuedAtUptime: ProcessInfo.processInfo.systemUptime
         )
+        nextStart = ""
 
         if Thread.isMainThread {
             queueLoad(request)
@@ -1289,6 +1296,11 @@ final class MPVPlayerViewController: UIViewController {
         invalidateMediaInfoCache()
         isFileLoaded = false
         startupSubtitles = request.subtitles
+        // With the file, not as a seek after it: a seek sent before the file is open is lost.
+        setStringProperty("start", request.start.isEmpty ? "none" : request.start)
+        if !request.start.isEmpty {
+            InAppLogBridge.shared.info(tag: "MPV/iOS", message: "opening at \(request.start)")
+        }
         command("loadfile", args: [request.urlString, "replace"])
         scheduleStartupWatchdog()
         if let audioUrl = request.audioUrl, !audioUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1719,6 +1731,8 @@ final class MPVPlayerViewController: UIViewController {
             guard self.mpv != nil, let path = self.getString("path") else { return }
             let pos = self.getDouble("time-pos")
             self.command("loadfile", args: [path, "replace"])
+            // Nothing played yet: the file opens where it was asked to.
+            guard pos > 0 else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 self?.command("seek", args: [String(format: "%.3f", pos), "absolute"])
             }
@@ -2912,7 +2926,8 @@ final class MPVPlayerViewController: UIViewController {
                 case MPV_EVENT_FILE_LOADED:
                     DispatchQueue.main.async {
                         self.clearPlaybackError()
-                        self.isPlayerLoading = false
+                        // A file that opens midway is still on its way there; its position reads 0 until then.
+                        self.isPlayerLoading = self.lastLoadRequest?.start.isEmpty == false
                         self.playbackStateGeneration &+= 1
                         self.invalidateMediaInfoCache()
                         self.isFileLoaded = true
