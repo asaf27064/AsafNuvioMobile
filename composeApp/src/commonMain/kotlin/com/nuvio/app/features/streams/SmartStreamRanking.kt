@@ -228,10 +228,12 @@ internal object SmartStreamRanking {
 
     /**
      * AsafNuvio (Asaf, 2026-12-29): between files that are alike, the one whose Hebrew subtitles fit. Less than what a
-     * better picture or a link that starts at once is worth, and nothing for a file too heavy for this device.
+     * better picture or a link that starts at once is worth, and nothing for a file too heavy for this device. A file
+     * nothing is known about is between the two: it may have them inside, so it is not taken for one without.
      */
     internal fun subtitleScore(subtitles: SubMatch?, mbps: Double?, target: SmartTarget): Double = when {
-        subtitles == null || mbps != null && mbps > target.sweetHighMbps -> 0.0
+        mbps != null && mbps > target.sweetHighMbps -> 0.0
+        subtitles == null -> 3.0
         subtitles.level == SubMatch.Level.GOOD -> 8.0
         subtitles.level == SubMatch.Level.FAIR -> 5.0
         else -> 0.0

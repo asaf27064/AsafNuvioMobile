@@ -55,6 +55,13 @@ class SubMatchTest {
     }
 
     @Test
+    fun `a file nothing is known about comes after a fitting one and before one that has none`() {
+        val unknown = row("Film.2020.1080p.WEB-DL.H264-A", 6.0)
+        assertEquals("Film.2020.1080p.WEB-DL.H264-A.mkv", best(row("Film.2020.1080p.WEB-DL.H264-B", 6.0, subs(0, found = 0)), unknown).stream.behaviorHints.filename)
+        assertEquals("Film.2020.1080p.WEB-DL.H264-B.mkv", best(unknown, row("Film.2020.1080p.WEB-DL.H264-B", 6.0, subs(72))).stream.behaviorHints.filename)
+    }
+
+    @Test
     fun `a file too heavy gets nothing for its subtitles`() {
         val heavy = row("Film.2020.1080p.WEB-DL.H264-B", 12.0, subs(95))
         assertEquals("Film.2020.1080p.WEB-DL.H264-A.mkv", best(row("Film.2020.1080p.WEB-DL.H264-A", 6.0, subs(40)), heavy).stream.behaviorHints.filename)
