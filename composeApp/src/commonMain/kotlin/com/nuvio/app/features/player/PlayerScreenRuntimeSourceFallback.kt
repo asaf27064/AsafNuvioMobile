@@ -1,5 +1,6 @@
 package com.nuvio.app.features.player
 
+import com.nuvio.app.features.asafnuvio.KnownTitles
 import com.nuvio.app.features.streams.SmartStreamRanking
 import com.nuvio.app.features.streams.SmartStreamSettingsRepository
 import com.nuvio.app.features.streams.currentSmartDeviceProfile
@@ -150,6 +151,7 @@ internal fun PlayerScreenRuntime.tryFallbackToNextSourceAfterError(message: Stri
                     failedAddonId = failedAddonId,
                     failedInfoHash = failedInfoHash,
                     isEpisode = season != null,
+                    titles = KnownTitles.peek(contentType ?: parentMetaType, videoId),
                 )
                 if (next == null) {
                     val searchDone = state.emptyStateReason != null || (!state.isAnyLoading && state.groups.isNotEmpty())
@@ -211,6 +213,7 @@ internal fun nextSourceFallbackCandidate(
     debridEnabled: Boolean = DebridSettingsRepository.snapshot().canResolvePlayableLinks,
     activeResolverProviderId: String? = DebridSettingsRepository.snapshot().activeResolverProviderId,
     isEpisode: Boolean = false,
+    titles: Set<String> = emptySet(),
 ): StreamItem? {
     val untried = streams.filterNot { stream ->
         val key = stream.playerSourceIdentityKey()
@@ -226,6 +229,7 @@ internal fun nextSourceFallbackCandidate(
             device = currentSmartDeviceProfile(),
             debridEnabled = debridEnabled,
             isEpisode = isEpisode,
+            titles = titles,
         ).ranked.firstOrNull()?.stream
     }
     return StreamAutoPlaySelector.evaluateAutoPlayStream(

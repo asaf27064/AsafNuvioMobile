@@ -68,6 +68,7 @@ import com.nuvio.app.core.ui.dismissNuvioBottomSheet
 import com.nuvio.app.core.ui.backdropControlColor
 import com.nuvio.app.core.ui.glass.ambientLiquidGlass
 import com.nuvio.app.core.ui.nuvio
+import com.nuvio.app.features.asafnuvio.KnownTitles
 import com.nuvio.app.features.downloads.DownloadNetworkGuard
 import kotlinx.coroutines.launch
 import nuvio.composeapp.generated.resources.*
@@ -95,9 +96,10 @@ internal fun rememberSmartStreams(
     DisposableEffect(Unit) {
         onDispose { SmartStreamSettingsRepository.onStreamsScreenClosed() }
     }
+    val titles by KnownTitles.current.collectAsStateWithLifecycle()
     val computed by produceState<Pair<String?, SmartStreamsResult>?>(
         initialValue = null,
-        listState, allState, settings, device, debridEnabled, isEpisode,
+        listState, allState, settings, device, debridEnabled, isEpisode, titles,
     ) {
         if (allState.isAnyLoading) delay(SmartStreamsLoadingDebounceMs)
         value = withContext(SmartStreamRanking.dispatcher) {
@@ -108,6 +110,7 @@ internal fun rememberSmartStreams(
                 device = device,
                 debridEnabled = debridEnabled,
                 isEpisode = isEpisode,
+                titles = titles,
             )
         }
     }

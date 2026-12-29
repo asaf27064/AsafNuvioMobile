@@ -1,5 +1,6 @@
 package com.nuvio.app.features.player
 
+import com.nuvio.app.features.asafnuvio.KnownTitles
 import com.nuvio.app.features.downloads.DownloadsSettingsRepository
 import com.nuvio.app.features.streams.SmartStreamRanking
 import com.nuvio.app.features.streams.SmartStreamSettingsRepository
@@ -191,6 +192,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
         )
 
         val smartSettings = SmartStreamSettingsRepository.state.value
+        if (smartSettings.autoPlay) KnownTitles.peek(type, nextVideo.id)
         if (effectiveMode == StreamAutoPlayMode.MANUAL && !smartSettings.autoPlay) {
             onSearchingChanged(false)
             onNextEpisodeCardVisibleChanged(false)
@@ -247,6 +249,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
                     debridEnabled = debridSettings.canResolvePlayableLinks,
                     isEpisode = true,
                     preferredBingeGroup = currentStreamBingeGroup,
+                    titles = KnownTitles.peek(type, nextVideo.id),
                 ).ranked.firstOrNull()?.stream
             } else StreamAutoPlaySelector.selectAutoPlayStream(
                 streams = streams,
@@ -387,6 +390,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
                         failedAddonId = failed.addonId,
                         failedInfoHash = failed.p2pInfoHash,
                         isEpisode = true,
+                        titles = KnownTitles.peek(type, nextVideo.id),
                     )
                 },
             )

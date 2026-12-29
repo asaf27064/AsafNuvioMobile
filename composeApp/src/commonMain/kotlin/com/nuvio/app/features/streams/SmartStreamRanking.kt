@@ -1,5 +1,6 @@
 package com.nuvio.app.features.streams
 
+import com.nuvio.app.features.asafnuvio.SiblingTitle
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlin.math.log2
@@ -270,6 +271,10 @@ internal object SmartStreamRanking {
         }
     }
 
+    /** AsafNuvio: [ranked] without the files of a sister show; see [SiblingTitle]. */
+    private fun ownTitle(ranked: List<SmartRankedStream>, titles: Set<String>, target: SmartTarget): List<SmartRankedStream> =
+        SiblingTitle.stepBack(ranked, titles, dubs = target.languages.toSet() - setOf("en", "he"), languages = { it.info.languages.codes }) { it.stream }
+
     fun rankForAutoPlay(
         streams: List<StreamItem>,
         settings: SmartStreamSettings,
@@ -277,6 +282,7 @@ internal object SmartStreamRanking {
         debridEnabled: Boolean,
         isEpisode: Boolean,
         preferredBingeGroup: String? = null,
+        titles: Set<String> = emptySet(),
     ): SmartAutoPlayRanking {
         val bingeGroup = preferredBingeGroup?.trim()?.takeIf { it.isNotEmpty() }
         val runtime = runtimeSeconds(isEpisode)
@@ -291,6 +297,11 @@ internal object SmartStreamRanking {
             .filter { matches(it.info, settings.filters.copy(hideLowQuality = true)) }
             .sortedWith(compareByDescending<SmartRankedStream> { it.score }.thenBy { it.index })
             .let { all -> all.filter { it.info.instant != SmartInstant.NO }.ifEmpty { all } }
+            .let { all ->
+                // AsafNuvio: a sister show's file only after the ones of the title itself.
+                val own = ownTitle(all, titles, target)
+                if (own.size == all.size) all else own + (all - own.toSet())
+            }
         val best = ranked.firstOrNull()
         val goodEnough = best != null &&
             best.info.instant == SmartInstant.YES &&
@@ -305,6 +316,7 @@ internal object SmartStreamRanking {
         device: SmartDeviceProfile,
         debridEnabled: Boolean,
         isEpisode: Boolean,
+        titles: Set<String> = emptySet(),
     ): SmartStreamsResult {
         val runtime = runtimeSeconds(isEpisode)
         val target = target(device, settings)
@@ -317,7 +329,7 @@ internal object SmartStreamRanking {
                 SmartRankedStream(stream, info, score(info, device, target, runtime), index)
             }
         val decent = candidates.filterNot { it.info.isLowQuality }.ifEmpty { candidates }
-        val top = decent.maxWithOrNull(compareBy<SmartRankedStream> { it.score }.thenByDescending { it.index })
+        val top = ownTitle(decent, titles, target).maxWithOrNull(compareBy<SmartRankedStream> { it.score }.thenByDescending { it.index })
         val best = top?.let { SmartPick(it.stream, it.info, reasons(it.info, device, target)) }
 
         val filters = settings.filters

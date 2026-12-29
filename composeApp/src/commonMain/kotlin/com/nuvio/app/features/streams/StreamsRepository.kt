@@ -1,5 +1,6 @@
 package com.nuvio.app.features.streams
 
+import com.nuvio.app.features.asafnuvio.KnownTitles
 import com.nuvio.app.features.cloud.CloudStreamSource
 import nuvio.composeapp.generated.resources.cloud_stream_source
 import co.touchlab.kermit.Logger
@@ -96,6 +97,7 @@ object StreamsRepository {
     }
 
     private fun load(type: String, videoId: String, parentMetaId: String?, season: Int?, episode: Int?, manualSelection: Boolean, forceRefresh: Boolean) {
+        KnownTitles.open(type, videoId)
         val pluginUiState = if (AppFeaturePolicy.pluginsEnabled) {
             PluginRepository.initialize()
             PluginRepository.uiState.value
@@ -368,6 +370,7 @@ object StreamsRepository {
                     debridEnabled = debridSettings.canResolvePlayableLinks,
                     isEpisode = season != null && episode != null,
                     preferredBingeGroup = persistedBingeGroup,
+                    titles = KnownTitles.current.value,
                 )
             }
 
