@@ -1,5 +1,6 @@
 package com.nuvio.app.features.streams
 
+import com.nuvio.app.features.asafnuvio.SubMatch
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 
@@ -50,6 +51,8 @@ internal data class SmartStreamInfo(
     val instant: SmartInstant,
     val isLowQuality: Boolean,
     val languages: SmartStreamLanguages = SmartStreamLanguages(emptySet(), multiAudio = false),
+    /** AsafNuvio: how well the Hebrew subtitles fit. */
+    val subtitles: SubMatch? = null,
 ) {
     fun summary(instantLabel: String?): String = listOfNotNull(
         resolution?.label,
@@ -134,6 +137,7 @@ internal object SmartStreamQuality {
         append(stream.description.orEmpty()).append('|')
         append(stream.debridCacheStatus?.state?.name.orEmpty()).append('|')
         append(stream.behaviorHints.videoSize ?: -1L)
+        append('|').append(stream.behaviorHints.subMatch)
         stream.badges.forEach { append('|').append(it.name) }
     }
 
@@ -158,6 +162,7 @@ internal object SmartStreamQuality {
             instant = readInstant(stream, raw),
             isLowQuality = lowQuality.containsMatchIn(text) && !webdl.containsMatchIn(text) && !bluray.containsMatchIn(text),
             languages = SmartLanguageReader.read(raw, text, parsed?.languages.orEmpty()),
+            subtitles = SubMatch.of(stream),
         )
     }
 

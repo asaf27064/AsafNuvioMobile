@@ -1,6 +1,7 @@
 package com.nuvio.app.features.streams
 
 import com.nuvio.app.features.asafnuvio.SiblingTitle
+import com.nuvio.app.features.asafnuvio.SubMatch
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlin.math.log2
@@ -29,6 +30,7 @@ internal sealed interface SmartReason {
     data class EnoughMemory(val memory: String) : SmartReason
     data object KeptTo1080 : SmartReason
     data class PreferredLanguage(val code: String) : SmartReason
+    data class HebrewSubtitles(val embedded: Boolean, val percent: Int) : SmartReason
     data class SensibleSize(val size: String, val onWifi: Boolean) : SmartReason
 }
 
@@ -173,6 +175,7 @@ internal object SmartStreamRanking {
         }
 
         score += languageScore(info.languages, target.languages)
+        score += subtitleScore(info.subtitles, mbps, target)
 
         if (info.isLowQuality) score -= 100.0
         return score
@@ -223,6 +226,17 @@ internal object SmartStreamRanking {
         )
     }
 
+    /**
+     * AsafNuvio (Asaf, 2026-12-29): between files that are alike, the one whose Hebrew subtitles fit. Less than what a
+     * better picture or a link that starts at once is worth, and nothing for a file too heavy for this device.
+     */
+    internal fun subtitleScore(subtitles: SubMatch?, mbps: Double?, target: SmartTarget): Double = when {
+        subtitles == null || mbps != null && mbps > target.sweetHighMbps -> 0.0
+        subtitles.level == SubMatch.Level.GOOD -> 8.0
+        subtitles.level == SubMatch.Level.FAIR -> 5.0
+        else -> 0.0
+    }
+
     internal fun languageScore(languages: SmartStreamLanguages, preferred: List<String>): Double {
         val primary = preferred.firstOrNull() ?: return 0.0
         val secondary = preferred.drop(1).toSet()
@@ -241,6 +255,7 @@ internal object SmartStreamRanking {
 
     private fun reasons(info: SmartStreamInfo, device: SmartDeviceProfile, target: SmartTarget): List<SmartReason> = buildList {
         preferredMatch(info.languages, target.languages)?.let { add(SmartReason.PreferredLanguage(it)) }
+        info.subtitles?.takeIf { it.level != SubMatch.Level.LOW }?.let { add(SmartReason.HebrewSubtitles(it.embedded, it.percent)) }
         when (info.instant) {
             SmartInstant.YES -> add(SmartReason.Instant)
             SmartInstant.NO -> add(SmartReason.NotInstant)

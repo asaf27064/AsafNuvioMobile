@@ -52,4 +52,6 @@
     <string name="asafnuvio_tg_err_password">הסיסמה לא נכונה. זו סיסמת האימות הדו-שלבי שנקבעה בטלגרם, לא הקוד שנשלח.</string>
     <string name="asafnuvio_tg_err_wait">היו יותר מדי ניסיונות. אפשר לנסות שוב בעוד %1$d דק׳.</string>
     <string name="asafnuvio_tg_err_other">טלגרם לא אישר את החיבור (%1$s).</string>
+    <string name="asafnuvio_reason_subs_embedded">כתוביות בעברית מובנות בקובץ</string>
+    <string name="asafnuvio_reason_subs_percent">כתוביות בעברית שמתאימות לקובץ (%1$s)</string>
 </resources>

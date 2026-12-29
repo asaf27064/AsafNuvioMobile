@@ -1,5 +1,6 @@
 package com.nuvio.app.features.streams
 
+import com.nuvio.app.features.asafnuvio.SubMatch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -67,9 +68,19 @@ object StreamParser {
                     filename = hintsObj?.string("filename"),
                     proxyHeaders = proxyHeaders,
                     clearKeys = hintsObj?.get("clearKeys").toStreamClearKeys(),
+                    subMatch = hintsObj?.objectValue("hebSubs")?.toSubMatch(),
                 ),
             )
         }
+    }
+
+    private fun JsonObject.toSubMatch(): SubMatch? {
+        val percent = (this["percent"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.toInt()?.coerceIn(0, 100) ?: return null
+        return SubMatch(
+            percent = percent,
+            embedded = (this["embedded"] as? JsonPrimitive)?.booleanOrNull == true,
+            found = (this["found"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.let { it > 0 } ?: true,
+        )
     }
 
     private fun JsonObject.subtitles(): List<StreamSubtitle> =

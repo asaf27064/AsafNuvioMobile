@@ -243,6 +243,8 @@ data class StreamBehaviorHints(
     val proxyHeaders: StreamProxyHeaders? = null,
     // ClearKey DRM pairs as `kid:key,kid:key` (hex), see [toStreamClearKeys].
     val clearKeys: String? = null,
+    /** AsafNuvio: how well the Hebrew subtitles fit, when the add-on says it as data. */
+    val subMatch: com.nuvio.app.features.asafnuvio.SubMatch? = null,
 )
 
 data class StreamProxyHeaders(

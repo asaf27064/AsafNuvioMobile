@@ -122,6 +122,9 @@ internal fun smartReasonText(reason: SmartReason): String = when (reason) {
         Res.string.smart_streams_reason_language,
         languageLabelResForCode(reason.code)?.let { stringResource(it) } ?: reason.code.uppercase(),
     )
+    is SmartReason.HebrewSubtitles ->
+        if (reason.embedded) stringResource(Res.string.asafnuvio_reason_subs_embedded)
+        else stringResource(Res.string.asafnuvio_reason_subs_percent, "${reason.percent}%")
     is SmartReason.SensibleSize -> stringResource(
         Res.string.smart_streams_reason_size,
         reason.size,

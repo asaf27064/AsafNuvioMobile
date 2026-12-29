@@ -51,4 +51,6 @@
     <string name="asafnuvio_tg_err_password">Wrong password. This is the two-step verification password set in Telegram, not the code it sent.</string>
     <string name="asafnuvio_tg_err_wait">Too many attempts. Try again in %1$d min.</string>
     <string name="asafnuvio_tg_err_other">Telegram did not accept the sign-in (%1$s).</string>
+    <string name="asafnuvio_reason_subs_embedded">Hebrew subtitles built into the file</string>
+    <string name="asafnuvio_reason_subs_percent">Hebrew subtitles that fit this file (%1$s)</string>
 </resources>
