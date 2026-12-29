@@ -55,7 +55,8 @@ class SiblingTitleTest {
     @Test
     fun `the names come from the English answer and its other names`() {
         val answer = """{"id":1,"name":"The Amazing World of Gumball","original_name":"The Amazing World of Gumball",
-            "alternative_titles":{"results":[{"iso_3166_1":"FR","title":"Le Monde incroyable de Gumball","type":""}]}}"""
+            "alternative_titles":{"results":[{"iso_3166_1":"FR","title":"Le Monde incroyable de Gumball","type":""},
+            {"iso_3166_1":"US","title":"The Wonderfully Weird World of Gumball","type":"season 7"}]}}"""
         assertEquals(setOf("The Amazing World of Gumball", "Le Monde incroyable de Gumball"), KnownTitles.parse(answer))
         assertEquals(setOf("Up"), KnownTitles.parse("""{"title":"Up","original_title":"Up","alternative_titles":{"titles":[]}}"""))
         assertEquals(emptySet(), KnownTitles.parse("""{"success":false}"""))

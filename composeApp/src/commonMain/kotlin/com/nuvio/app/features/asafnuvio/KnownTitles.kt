@@ -82,7 +82,10 @@ internal object KnownTitles {
         val details = json.parseToJsonElement(answer).jsonObject
         val other = details["alternative_titles"] as? JsonObject
         val others = ((other?.get("titles") ?: other?.get("results")) as? JsonArray).orEmpty()
-            .mapNotNull { (it as? JsonObject)?.text("title") }
+            .mapNotNull { it as? JsonObject }
+            // TMDB keeps "The Wonderfully Weird World of Gumball", a show of its own, as "season 7" of "The Amazing World of Gumball".
+            .filterNot { it.text("type").orEmpty().contains("season", ignoreCase = true) }
+            .mapNotNull { it.text("title") }
         return (listOf("title", "name", "original_title", "original_name").mapNotNull { details.text(it) } + others).toSet()
     }
 
