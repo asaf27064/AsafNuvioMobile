@@ -655,7 +655,7 @@ Therefore, duplicate the values-he directory as values-iw. Keep both directories
     <string name="downloads_watched_count">%1$d נצפו</string>
     <plurals name="downloads_episodes">
         <item quantity="one">פרק אחד</item>
-        <item quantity="two">שתי פרקים</item>
+        <item quantity="two">שני פרקים</item>
         <item quantity="other">%1$d פרקים</item>
     </plurals>
     <plurals name="downloads_titles">
