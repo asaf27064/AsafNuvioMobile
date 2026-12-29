@@ -85,6 +85,8 @@ data class LiveTvUiState(
     val isChannelGridEnabled: Boolean = false,
     val toggledChannelGroups: Set<String> = emptySet(),
     val isNavigationEnabled: Boolean = true,
+    /** The viewer set the switch. AsafNuvio: without a playlist the button (SportsHub alone) shows only then. */
+    val isNavigationChosen: Boolean = false,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val epgSources: List<LiveTvEpgSource> = emptyList(),
@@ -98,7 +100,7 @@ data class LiveTvUiState(
             stalkerSettings.isConfigured || xtreamSettings.isConfigured
 
     val showInNavigation: Boolean
-        get() = isNavigationEnabled
+        get() = isNavigationEnabled && (hasPlaylist || isNavigationChosen)
 
     val isSportsHubOnly: Boolean
         get() = !hasPlaylist

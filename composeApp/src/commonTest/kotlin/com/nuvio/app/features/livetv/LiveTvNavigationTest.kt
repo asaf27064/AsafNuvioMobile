@@ -6,8 +6,9 @@ import kotlin.test.assertTrue
 
 class LiveTvNavigationTest {
     @Test
-    fun tabShowsSportsHubWithoutAPlaylist() {
-        val state = LiveTvUiState()
+    fun tabShowsSportsHubWithoutAPlaylistOnlyWhenChosen() {
+        assertFalse(LiveTvUiState().showInNavigation)
+        val state = LiveTvUiState(isNavigationChosen = true)
         assertTrue(state.showInNavigation)
         assertTrue(state.isSportsHubOnly)
     }
@@ -21,6 +22,6 @@ class LiveTvNavigationTest {
 
     @Test
     fun theTabCanBeHiddenWithoutAPlaylist() {
-        assertFalse(LiveTvUiState(isNavigationEnabled = false).showInNavigation)
+        assertFalse(LiveTvUiState(isNavigationEnabled = false, isNavigationChosen = true).showInNavigation)
     }
 }

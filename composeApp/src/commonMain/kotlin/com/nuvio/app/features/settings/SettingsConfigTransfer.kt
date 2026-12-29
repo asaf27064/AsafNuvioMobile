@@ -510,7 +510,7 @@ internal object SettingsConfigTransfer {
     private fun exportLiveTvSettings(): JsonObject {
         val state = LiveTvRepository.uiState.value
         return buildJsonObject {
-            put("navigation_enabled", state.isNavigationEnabled)
+            if (state.isNavigationChosen) put("navigation_enabled", state.isNavigationEnabled)
             put("epg_auto_detect_enabled", state.isEpgAutoDetectEnabled)
             put(
                 "playlists",

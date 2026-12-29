@@ -115,7 +115,7 @@ internal fun LazyListScope.liveTvSettingsContent(
                 LiveTvNavigationVisibilityRow(
                     isTablet = isTablet,
                     isSportsHubOnly = uiState.isSportsHubOnly,
-                    enabled = uiState.isNavigationEnabled,
+                    enabled = uiState.showInNavigation,
                     onEnabledChanged = LiveTvRepository::setNavigationEnabled,
                 )
             }

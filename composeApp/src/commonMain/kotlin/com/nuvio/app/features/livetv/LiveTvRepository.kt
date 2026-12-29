@@ -55,6 +55,7 @@ object LiveTvRepository {
             isChannelGridEnabled = LiveTvStorage.loadChannelViewMode() == "grid",
             toggledChannelGroups = LiveTvStorage.loadToggledChannelGroupsBlob().orEmpty().lineSequence().filter(String::isNotBlank).toSet(),
             isNavigationEnabled = LiveTvStorage.loadNavigationEnabled() ?: true,
+            isNavigationChosen = LiveTvStorage.loadNavigationEnabled() != null,
             epgSources = decodeEpgSources(LiveTvStorage.loadEpgSourcesBlob().orEmpty()),
             isEpgAutoDetectEnabled = LiveTvStorage.loadEpgAutoDetectEnabled() ?: true,
         )
@@ -249,10 +250,10 @@ object LiveTvRepository {
 
     fun setNavigationEnabled(enabled: Boolean) {
         ensureLoaded()
-        if (_uiState.value.isNavigationEnabled == enabled) return
+        if (_uiState.value.isNavigationChosen && _uiState.value.isNavigationEnabled == enabled) return
 
         LiveTvStorage.saveNavigationEnabled(enabled)
-        _uiState.value = _uiState.value.copy(isNavigationEnabled = enabled)
+        _uiState.value = _uiState.value.copy(isNavigationEnabled = enabled, isNavigationChosen = true)
         publishNavigationVisibility()
     }
 
