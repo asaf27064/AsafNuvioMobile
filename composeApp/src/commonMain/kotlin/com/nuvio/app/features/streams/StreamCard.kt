@@ -42,6 +42,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.nuvio.app.core.ui.SkeletonBlock
+import com.nuvio.app.features.asafnuvio.SubMatch
+import com.nuvio.app.features.asafnuvio.SubMatchBadge
+import com.nuvio.app.features.asafnuvio.SubMatchText
 import com.nuvio.app.features.debrid.DebridProviders
 import androidx.compose.ui.graphics.compositeOver
 import com.nuvio.app.core.ui.glass.ambientLiquidGlass
@@ -83,9 +86,10 @@ internal fun StreamCard(
     val partyLabel = if (isCurrent) null else LocalStreamHighlight.current(stream)
     val lastUsed = (!isCurrent || showLastUsedWhenCurrent) && LocalLastUsedStream.current(stream)
     val cardShape = RoundedCornerShape(12.dp)
-    val badgeImages = stream.badges.filter { it.imageURL.isNotBlank() }
+    val subMatch = remember(stream) { SubMatch.of(stream) }
+    val badgeImages = stream.badges.filter { it.imageURL.isNotBlank() }.let { if (subMatch == null) it else SubMatchText.without(it) }
     val labelBadges = stream.badges.filter { it.isLabelBadge() }
-    val hasBadges = badgeImages.isNotEmpty() || labelBadges.isNotEmpty() ||
+    val hasBadges = subMatch != null || badgeImages.isNotEmpty() || labelBadges.isNotEmpty() ||
         (showFileSizeBadges && stream.behaviorHints.videoSize != null)
     Row(
         modifier = modifier
@@ -136,6 +140,7 @@ internal fun StreamCard(
         Column(modifier = Modifier.weight(1f)) {
             if (hasBadges && badgePlacement == StreamBadgePlacement.TOP) {
                 StreamCardBadgeRow(
+                    subMatch = subMatch,
                     badgeImages = badgeImages,
                     labelBadges = labelBadges,
                     stream = stream,
@@ -146,6 +151,7 @@ internal fun StreamCard(
 
             StreamNameWithInstantService(
                 stream = stream,
+                name = if (subMatch == null) stream.streamLabel else SubMatchText.without(stream.streamLabel),
                 appendInstantServiceToDefaultName = appendInstantServiceToDefaultName,
             ) {
                 if (isCurrent && !currentLabel.isNullOrBlank()) {
@@ -169,7 +175,7 @@ internal fun StreamCard(
                 }
             }
 
-            val subtitle = stream.streamSubtitle
+            val subtitle = stream.streamSubtitle?.let { if (subMatch == null) it else SubMatchText.without(it) }
             if (!subtitle.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
@@ -186,6 +192,7 @@ internal fun StreamCard(
             if (hasBadges && badgePlacement == StreamBadgePlacement.BOTTOM) {
                 Spacer(modifier = Modifier.height(5.dp))
                 StreamCardBadgeRow(
+                    subMatch = subMatch,
                     badgeImages = badgeImages,
                     labelBadges = labelBadges,
                     stream = stream,
@@ -240,6 +247,7 @@ internal fun StreamCardSkeleton(modifier: Modifier = Modifier) {
 
 @Composable
 private fun StreamCardBadgeRow(
+    subMatch: SubMatch?,
     badgeImages: List<StreamBadge>,
     labelBadges: List<StreamBadge>,
     stream: StreamItem,
@@ -251,6 +259,7 @@ private fun StreamCardBadgeRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        if (subMatch != null) SubMatchBadge(subMatch)
         labelBadges.forEach { badge ->
             StreamLabelBadge(badge = badge)
         }
@@ -266,6 +275,7 @@ private fun StreamCardBadgeRow(
 @Composable
 private fun StreamNameWithInstantService(
     stream: StreamItem,
+    name: String,
     appendInstantServiceToDefaultName: Boolean,
     trailingContent: @Composable RowScope.() -> Unit = {},
 ) {
@@ -292,7 +302,7 @@ private fun StreamNameWithInstantService(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = stream.streamLabel,
+            text = name,
             modifier = Modifier.weight(1f, fill = false),
             style = nameStyle,
             color = Color.White,

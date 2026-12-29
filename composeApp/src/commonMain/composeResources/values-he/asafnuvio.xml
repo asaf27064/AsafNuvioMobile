@@ -54,4 +54,7 @@
     <string name="asafnuvio_tg_err_other">טלגרם לא אישר את החיבור (%1$s).</string>
     <string name="asafnuvio_reason_subs_embedded">כתוביות בעברית מובנות בקובץ</string>
     <string name="asafnuvio_reason_subs_percent">כתוביות בעברית שמתאימות לקובץ (%1$s)</string>
+    <string name="asafnuvio_subs_percent">כתוביות %1$s</string>
+    <string name="asafnuvio_subs_embedded">תרגום מובנה</string>
+    <string name="asafnuvio_subs_none">לא נמצאו כתוביות</string>
 </resources>
