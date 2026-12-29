@@ -366,6 +366,11 @@ final class NuvioTabSegmentedControl: UISegmentedControl {
 
     // MARK: Segment content
 
+    // In a right-to-left language the system puts the first segment on the right; the drawn items and the touches follow it.
+    private var isRightToLeft: Bool {
+        effectiveUserInterfaceLayoutDirection == .rightToLeft
+    }
+
     private func segmentViews() -> [UIView] {
         var found: [UIView] = []
         func search(_ view: UIView) {
@@ -378,7 +383,7 @@ final class NuvioTabSegmentedControl: UISegmentedControl {
             }
         }
         search(self)
-        return found.sorted { $0.frame.minX < $1.frame.minX }
+        return found.sorted { isRightToLeft ? $0.frame.minX > $1.frame.minX : $0.frame.minX < $1.frame.minX }
     }
 
     private func hideLabels(in view: UIView) {
@@ -514,7 +519,8 @@ final class NuvioTabSegmentedControl: UISegmentedControl {
     private func segmentIndex(at point: CGPoint) -> Int {
         guard numberOfSegments > 0 else { return 0 }
         let width = bounds.width / CGFloat(numberOfSegments)
-        return min(max(Int(point.x / width), 0), numberOfSegments - 1)
+        let place = min(max(Int(point.x / width), 0), numberOfSegments - 1)
+        return isRightToLeft ? numberOfSegments - 1 - place : place
     }
 
     private var movesLensOnTouchDown: Bool {
