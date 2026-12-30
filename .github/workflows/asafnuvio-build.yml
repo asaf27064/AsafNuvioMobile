@@ -161,7 +161,9 @@ jobs:
       GRADLE_OPTS: -Dfile.encoding=UTF-8
       KOTLIN_DAEMON_JVMARGS: -Xmx2048M
       NUVIO_GRADLE_JVMARGS: -Xmx4608M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M
-      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx4608M
+      # The build script hands this to Gradle over gradle.properties, so this is the limit that counts. 4608M made the
+      # link crawl for over four hours and then run out (2026-12-30); 9216M is what Enhanced uses on the same machine.
+      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx9216M -XX:+UseG1GC
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -202,7 +204,7 @@ jobs:
             echo "nuvio.app.versionName=${name}"
             echo "org.gradle.jvmargs=-Xmx1536M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC"
             echo "kotlin.daemon.jvmargs=-Xmx768M"
-            echo "kotlin.native.jvmArgs=-Xmx5632M -XX:+UseG1GC"
+            echo "kotlin.native.jvmArgs=${NUVIO_KOTLIN_NATIVE_JVMARGS}"
             echo "kotlin.native.disableCompilerDaemon=true"
             echo "nuvio.ios.releaseDisablePhases=DevirtualizationAnalysis,Devirtualization,RemoveRedundantCallsToStaticInitializersPhase,EscapeAnalysis,DCEPhase"
           } >> gradle.properties
