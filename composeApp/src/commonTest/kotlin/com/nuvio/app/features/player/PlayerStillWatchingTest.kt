@@ -9,7 +9,8 @@ class PlayerStillWatchingTest {
     @Test
     fun `still watching defaults match TV`() {
         val settings = PlayerSettingsUiState()
-        assertFalse(settings.stillWatchingEnabled)
+        assertTrue(settings.stillWatchingEnabled)
+        assertTrue(settings.streamAutoPlayNextEpisodeEnabled)
         assertEquals(3, settings.stillWatchingEpisodeThreshold)
     }
 
