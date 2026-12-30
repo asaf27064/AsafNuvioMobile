@@ -129,7 +129,7 @@ data class PlayerSettingsUiState(
     val animeSkipClientId: String = "",
     val introDbApiKey: String = "",
     val introSubmitEnabled: Boolean = false,
-    val streamAutoPlayNextEpisodeEnabled: Boolean = false,
+    val streamAutoPlayNextEpisodeEnabled: Boolean = true, // AsafNuvio (Asaf, 2026-12-30); upstream: off
     val streamAutoPlayNextEpisodeFallbackEnabled: Boolean = true,
     val streamAutoPlayPreferBingeGroup: Boolean = true,
     val streamAutoPlayReuseBingeGroup: Boolean = false,
@@ -140,7 +140,7 @@ data class PlayerSettingsUiState(
     val miniPlayerEnabled: Boolean = true,
     val privateViewingEnabled: Boolean = false,
     val useLibmpvAss: Boolean = false,
-    val stillWatchingEnabled: Boolean = false,
+    val stillWatchingEnabled: Boolean = true, // AsafNuvio (Asaf, 2026-12-30); upstream: off
     val stillWatchingEpisodeThreshold: Int = DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD,
     val useLibass: Boolean = true,
     val libassRenderType: String = "CUES",
@@ -282,7 +282,7 @@ object PlayerSettingsRepository {
     private var animeSkipClientId = ""
     private var introDbApiKey = ""
     private var introSubmitEnabled = false
-    private var streamAutoPlayNextEpisodeEnabled = false
+    private var streamAutoPlayNextEpisodeEnabled = true
     private var streamAutoPlayNextEpisodeFallbackEnabled = true
     private var streamAutoPlayPreferBingeGroup = true
     private var streamAutoPlayReuseBingeGroup = false
@@ -293,7 +293,7 @@ object PlayerSettingsRepository {
     private var miniPlayerEnabled = true
     private var privateViewingEnabled = false
     private var useLibmpvAss = false
-    private var stillWatchingEnabled = false
+    private var stillWatchingEnabled = true
     private var stillWatchingEpisodeThreshold = DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD
     private var useLibass = true
     private var libassRenderType = "OVERLAY_OPEN_GL"
@@ -421,7 +421,7 @@ object PlayerSettingsRepository {
         animeSkipClientId = ""
         introDbApiKey = ""
         introSubmitEnabled = false
-        streamAutoPlayNextEpisodeEnabled = false
+        streamAutoPlayNextEpisodeEnabled = true
         streamAutoPlayNextEpisodeFallbackEnabled = true
         streamAutoPlayPreferBingeGroup = true
         streamAutoPlayReuseBingeGroup = false
@@ -432,7 +432,7 @@ object PlayerSettingsRepository {
         miniPlayerEnabled = true
         privateViewingEnabled = false
         useLibmpvAss = false
-        stillWatchingEnabled = false
+        stillWatchingEnabled = true
         stillWatchingEpisodeThreshold = DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD
         useLibass = true
         libassRenderType = "OVERLAY_OPEN_GL"
@@ -646,7 +646,7 @@ object PlayerSettingsRepository {
         animeSkipClientId = PlayerSettingsStorage.loadAnimeSkipClientId() ?: ""
         introDbApiKey = PlayerSettingsStorage.loadIntroDbApiKey() ?: ""
         introSubmitEnabled = PlayerSettingsStorage.loadIntroSubmitEnabled() ?: false
-        streamAutoPlayNextEpisodeEnabled = PlayerSettingsStorage.loadStreamAutoPlayNextEpisodeEnabled() ?: false
+        streamAutoPlayNextEpisodeEnabled = PlayerSettingsStorage.loadStreamAutoPlayNextEpisodeEnabled() ?: true
         streamAutoPlayNextEpisodeFallbackEnabled = PlayerSettingsStorage.loadStreamAutoPlayNextEpisodeFallbackEnabled() ?: true
         streamAutoPlayPreferBingeGroup = PlayerSettingsStorage.loadStreamAutoPlayPreferBingeGroup() ?: true
         streamAutoPlayReuseBingeGroup = PlayerSettingsStorage.loadStreamAutoPlayReuseBingeGroup() ?: false
@@ -659,7 +659,7 @@ object PlayerSettingsRepository {
         miniPlayerEnabled = PlayerSettingsStorage.loadMiniPlayerEnabled() ?: true
         privateViewingEnabled = PlayerSettingsStorage.loadPrivateViewingEnabled() ?: false
         useLibmpvAss = PlayerSettingsStorage.loadUseLibmpvAss() ?: false
-        stillWatchingEnabled = PlayerSettingsStorage.loadStillWatchingEnabled() ?: false
+        stillWatchingEnabled = PlayerSettingsStorage.loadStillWatchingEnabled() ?: true
         stillWatchingEpisodeThreshold = (
             PlayerSettingsStorage.loadStillWatchingEpisodeThreshold() ?: DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD
         ).coerceIn(MIN_STILL_WATCHING_EPISODE_THRESHOLD, MAX_STILL_WATCHING_EPISODE_THRESHOLD)
