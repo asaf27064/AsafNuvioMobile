@@ -1788,4 +1788,7 @@
         <item quantity="two">שני ערוצים</item>
         <item quantity="other">%1$d ערוצים</item>
     </plurals>
+    <string name="player_match_details">פרטי המשחק</string>
+    <string name="player_sports_reconnecting">השידור נעצר. מתחבר מחדש…</string>
+    <string name="player_sports_switching_source">השידור נעצר. עובר אל %1$s</string>
 </resources>
