@@ -941,14 +941,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         } else null
     }
 
-    LaunchedEffect(playbackSnapshot.isEnded) {
-        if (playbackSnapshot.isEnded && nextEpisodeCardDismissed &&
-            playerSettingsUiState.streamAutoPlayNextEpisodeEnabled &&
-            nextEpisodeInfo?.hasAired == true
-        ) {
-            nextEpisodeCardDismissed = false
-        }
-    }
+    // AsafNuvio (Asaf, 2026-12-31): a cancelled next episode stays cancelled when the episode ends.
 
     LaunchedEffect(
         activePlaybackKey,

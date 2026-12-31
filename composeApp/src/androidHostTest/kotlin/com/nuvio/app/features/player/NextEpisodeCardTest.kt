@@ -174,6 +174,15 @@ class NextEpisodeCardTest {
         }
     }
 
+    @Test
+    fun cancelShowsOnlyWhileTheNextEpisodeIsOnItsWayAndDoesNotPlay() {
+        showCard()
+        compose.onNodeWithText("Cancel").assertDoesNotExist()
+        compose.runOnIdle { countdown.value = 3 }
+        compose.onNodeWithText("Cancel").performClick()
+        assertDismissed()
+    }
+
     private fun card() = compose.onNodeWithText("Next Episode")
 
     private fun assertDismissed() {

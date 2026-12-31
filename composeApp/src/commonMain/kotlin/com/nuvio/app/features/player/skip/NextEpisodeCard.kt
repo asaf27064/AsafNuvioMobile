@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.nuvio.app.core.ui.PlatformBackHandler
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.action_cancel
 import nuvio.composeapp.generated.resources.compose_player_episode_title_format
 import nuvio.composeapp.generated.resources.detail_btn_play
 import nuvio.composeapp.generated.resources.player_next_episode
@@ -87,6 +88,8 @@ fun NextEpisodeCard(
 
     PlatformBackHandler(enabled = visible, onBack = onDismiss)
     val isPlayable = nextEpisode.hasAired
+    // AsafNuvio (Asaf, 2026-12-31): while the next episode is on its way, the card offers to cancel it.
+    val offersCancel = isAutoPlaySearching || autoPlayCountdownSec != null
     var dragOffsetX by remember(nextEpisode.videoId) { mutableFloatStateOf(0f) }
     var dragging by remember(nextEpisode.videoId) { mutableStateOf(false) }
     val animatedOffsetX by animateFloatAsState(
@@ -115,7 +118,7 @@ fun NextEpisodeCard(
         val shape = RoundedCornerShape(16.dp)
         Row(
             modifier = Modifier
-                .widthIn(max = if (stillWatchingCountdownSec != null) 360.dp else 292.dp)
+                .widthIn(max = if (stillWatchingCountdownSec != null || offersCancel) 360.dp else 292.dp)
                 .graphicsLayer { translationX = animatedOffsetX }
                 .clip(shape)
                 .ambientLiquidGlass(
@@ -270,8 +273,8 @@ fun NextEpisodeCard(
                 )
             }
 
-            // Exit badge
-            if (stillWatchingCountdownSec != null) {
+            // Exit or cancel badge
+            if (stillWatchingCountdownSec != null || offersCancel) {
                 Row(
                     modifier = Modifier
                         .padding(start = 6.dp)
@@ -288,7 +291,9 @@ fun NextEpisodeCard(
                         modifier = Modifier.size(13.dp),
                     )
                     Text(
-                        text = stringResource(Res.string.player_still_watching_exit),
+                        text = stringResource(
+                            if (stillWatchingCountdownSec != null) Res.string.player_still_watching_exit else Res.string.action_cancel,
+                        ),
                         color = Color.White.copy(alpha = 0.72f),
                         fontSize = 11.sp,
                         modifier = Modifier.padding(start = 3.dp),

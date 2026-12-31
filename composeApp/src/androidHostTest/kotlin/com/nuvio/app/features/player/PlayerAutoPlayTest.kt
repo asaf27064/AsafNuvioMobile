@@ -328,6 +328,32 @@ class PlayerAutoPlayTest {
     }
 
     @Test
+    fun aCancelledNextEpisodeStaysCancelledWhenTheEpisodeEnds() {
+        val runtime = startRuntime()
+        compose.runOnIdle { runtime.updatePlaybackSnapshot(nearEnd) }
+        compose.runOnIdle {
+            assertTrue(runtime.nextEpisodeAutoPlaySearching)
+            runtime.cancelNextEpisodeAutoPlay()
+            runtime.nextEpisodeCardDismissed = true
+            runtime.showNextEpisodeCard = false
+        }
+        compose.runOnIdle {
+            runtime.updatePlaybackSnapshot(nearEnd.copy(isPlaying = false, isEnded = true, positionMs = nearEnd.durationMs))
+        }
+        compose.runOnIdle {
+            assertTrue(runtime.nextEpisodeCardDismissed)
+            assertFalse(runtime.nextEpisodeAutoPlaySearching)
+            assertFalse(runtime.showNextEpisodeCard)
+        }
+    }
+
+    @Test
+    fun byDefaultAnotherSourceIsNotTaken() {
+        assertFalse(PlayerSettingsUiState().streamAutoPlayNextEpisodeFallbackEnabled)
+        assertTrue(PlayerSettingsUiState().streamAutoPlayPreferBingeGroup)
+    }
+
+    @Test
     fun aSeekThatFindsNoDataDoesNotFinishThePlayback() {
         val runtime = startRuntime()
         val playing = PlayerPlaybackSnapshot(

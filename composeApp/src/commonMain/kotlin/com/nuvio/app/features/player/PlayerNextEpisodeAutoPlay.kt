@@ -77,6 +77,7 @@ internal fun PlayerScreenRuntime.cancelNextEpisodeAutoPlay() {
     nextEpisodeAutoPlayJob?.cancel()
     nextEpisodeAutoPlayJob = null
     nextEpisodeAutoPlayAutomatic = false
+    nextEpisodePlayNow = false
     nextEpisodeAutoPlaySearching = false
     nextEpisodeAutoPlaySourceName = null
     nextEpisodeAutoPlayCountdown = null
@@ -100,6 +101,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
     onSearchingChanged: (Boolean) -> Unit,
     onSourceNameChanged: (String?) -> Unit,
     onCountdownChanged: (Int?) -> Unit,
+    playNow: () -> Boolean,
     onNextEpisodeCardVisibleChanged: (Boolean) -> Unit,
 ): Job? {
     val nextVideoId = nextEpisodeInfo?.videoId ?: return null
@@ -412,7 +414,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
             onSourceNameChanged((selected.name?.takeIf { it.isNotBlank() } ?: selected.addonName).trim())
             for (i in 3 downTo 1) {
                 onCountdownChanged(i)
-                delay(1000)
+                repeat(10) { if (!playNow()) delay(100) }
             }
             onEpisodeStreamSelected(selected, nextVideo, resolveRun.tried)
             onNextEpisodeCardVisibleChanged(false)

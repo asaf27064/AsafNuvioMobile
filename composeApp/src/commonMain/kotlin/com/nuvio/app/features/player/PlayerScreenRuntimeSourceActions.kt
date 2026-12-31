@@ -711,7 +711,11 @@ internal fun PlayerScreenRuntime.switchToDownloadedEpisode(
 }
 
 internal fun PlayerScreenRuntime.playNextEpisode(automatic: Boolean = false) {
-    if (nextEpisodeAutoPlaySearching || nextEpisodeAutoPlayCountdown != null) return
+    if (nextEpisodeAutoPlaySearching || nextEpisodeAutoPlayCountdown != null) {
+        if (!automatic) nextEpisodePlayNow = true
+        return
+    }
+    nextEpisodePlayNow = false
     nextEpisodePreloadTriggered = false
     val playbackKey = activePlaybackKey
     val nextVideoId = nextEpisodeInfo?.takeIf { it.hasAired }?.videoId ?: return
@@ -740,7 +744,7 @@ internal fun PlayerScreenRuntime.playNextEpisode(automatic: Boolean = false) {
         },
         onEpisodeStreamSelected = { stream, episode, tried ->
             // Auto source selection picked it, whether or not the user asked for the episode.
-            if (isCurrentRequest()) switchToEpisodeStream(stream, episode, isAutoPlay = automatic, autoSelection = tried)
+            if (isCurrentRequest()) switchToEpisodeStream(stream, episode, isAutoPlay = automatic && !nextEpisodePlayNow, autoSelection = tried)
         },
         onManualSelectionRequired = { nextVideo ->
             if (isCurrentRequest()) {
@@ -761,6 +765,7 @@ internal fun PlayerScreenRuntime.playNextEpisode(automatic: Boolean = false) {
         onCountdownChanged = {
             if (playbackKey == activePlaybackKey) nextEpisodeAutoPlayCountdown = it
         },
+        playNow = { nextEpisodePlayNow },
         onNextEpisodeCardVisibleChanged = {
             if (playbackKey == activePlaybackKey) showNextEpisodeCard = it
         },
