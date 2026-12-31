@@ -190,6 +190,9 @@ fun StreamsScreen(
         DownloadsRepository.ensureLoaded()
     }
     val isEpisode = seasonNumber != null && episodeNumber != null
+    val runtimeSeconds = remember(type, parentMetaId, videoId, seasonNumber, episodeNumber) {
+        smartRuntimeSeconds(type, parentMetaId, videoId, seasonNumber, episodeNumber)
+    }
     val clipboardManager = LocalClipboardManager.current
     val streamLinkCopiedText = stringResource(Res.string.streams_link_copied)
     val noDirectStreamLinkText = stringResource(Res.string.streams_no_direct_link)
@@ -334,6 +337,7 @@ fun StreamsScreen(
         if (isTabletLayout) {
             TabletStreamsLayout(
                 isEpisode = isEpisode,
+                runtimeSeconds = runtimeSeconds,
                 showSearchField = streamDisplaySettings.showStreamSearch,
                 searchQuery = streamSearchQuery,
                 onSearchQueryChange = { streamSearchQuery = it },
@@ -358,6 +362,7 @@ fun StreamsScreen(
         } else {
             MobileStreamsLayout(
                 isEpisode = isEpisode,
+                runtimeSeconds = runtimeSeconds,
                 showSearchField = streamDisplaySettings.showStreamSearch,
                 searchQuery = streamSearchQuery,
                 onSearchQueryChange = { streamSearchQuery = it },
@@ -455,6 +460,7 @@ fun StreamsScreen(
 @Composable
 private fun MobileStreamsLayout(
     isEpisode: Boolean,
+    runtimeSeconds: Int,
     showSearchField: Boolean,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
@@ -534,9 +540,8 @@ private fun MobileStreamsLayout(
                     val smartStreams = if (smartSettings.smartSorting) {
                         rememberSmartStreams(
                             listState = rememberStreamSearchResult(uiState, searchQuery, showSearchField).uiState,
-                            allState = uiState,
                             debridEnabled = debridEnabled,
-                            isEpisode = isEpisode,
+                            runtimeSeconds = runtimeSeconds,
                         ).also { state ->
                             SmartStreamControls(
                                 state = state,

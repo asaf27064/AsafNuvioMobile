@@ -3,6 +3,7 @@ package com.nuvio.app.features.player
 import com.nuvio.app.features.asafnuvio.KnownTitles
 import com.nuvio.app.features.streams.SmartStreamRanking
 import com.nuvio.app.features.streams.SmartStreamSettingsRepository
+import com.nuvio.app.features.streams.smartRuntimeSeconds
 import com.nuvio.app.features.streams.currentSmartDeviceProfile
 import co.touchlab.kermit.Logger
 import com.nuvio.app.features.addons.AddonRepository
@@ -151,7 +152,7 @@ internal fun PlayerScreenRuntime.tryFallbackToNextSourceAfterError(message: Stri
                     triedKeys = sourceFallbackTriedKeys,
                     failedAddonId = failedAddonId,
                     failedInfoHash = failedInfoHash,
-                    isEpisode = season != null,
+                    runtimeSeconds = smartRuntimeSeconds(contentType ?: parentMetaType, parentMetaId, videoId, season, episode),
                     titles = KnownTitles.peek(contentType ?: parentMetaType, videoId),
                 )
                 if (next == null) {
@@ -213,7 +214,7 @@ internal fun nextSourceFallbackCandidate(
         UsenetPlayback.autoPlayAddonNames(),
     debridEnabled: Boolean = DebridSettingsRepository.snapshot().canResolvePlayableLinks,
     activeResolverProviderId: String? = DebridSettingsRepository.snapshot().activeResolverProviderId,
-    isEpisode: Boolean = false,
+    runtimeSeconds: Int = SmartStreamRanking.runtimeSeconds(isEpisode = false),
     titles: Set<String> = emptySet(),
 ): StreamItem? {
     val untried = streams.filterNot { stream ->
@@ -229,7 +230,7 @@ internal fun nextSourceFallbackCandidate(
             settings = smartSettings,
             device = currentSmartDeviceProfile(),
             debridEnabled = debridEnabled,
-            isEpisode = isEpisode,
+            runtimeSeconds = runtimeSeconds,
             titles = titles,
         ).ranked.firstOrNull()?.stream
     }

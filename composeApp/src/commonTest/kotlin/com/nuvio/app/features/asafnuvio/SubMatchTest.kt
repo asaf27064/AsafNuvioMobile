@@ -31,7 +31,7 @@ class SubMatchTest {
 
     private fun best(vararg rows: String, titles: Set<String> = emptySet()) = StreamsUiState(
         groups = listOf(AddonStreamGroup(addonName = "a", addonId = "a", streams = parse(*rows))),
-    ).let { SmartStreamRanking.compute(it, it, SmartStreamSettings(), phone, debridEnabled = false, isEpisode = false, titles = titles).best!! }
+    ).let { SmartStreamRanking.compute(it, SmartStreamSettings(), phone, debridEnabled = false, runtimeSeconds = 7200, titles = titles).best!! }
 
     @Test
     fun `the match is read from the data or else from the text`() {
@@ -63,7 +63,7 @@ class SubMatchTest {
 
     @Test
     fun `a file too heavy gets nothing for its subtitles`() {
-        val heavy = row("Film.2020.1080p.WEB-DL.H264-B", 12.0, subs(95))
+        val heavy = row("Film.2020.1080p.WEB-DL.H264-B", 30.0, subs(95))
         assertEquals("Film.2020.1080p.WEB-DL.H264-A.mkv", best(row("Film.2020.1080p.WEB-DL.H264-A", 6.0, subs(40)), heavy).stream.behaviorHints.filename)
     }
 
@@ -72,5 +72,11 @@ class SubMatchTest {
         val sister = row("The.Wonderfully.Weird.World.of.Gumball.S01E01.1080p.WEB-DL.H264-A", 6.0, subs(95))
         val show = row("The.Amazing.World.of.Gumball.S01E01.720p.WEB-DL.H264-B", 2.0, subs(10))
         assertEquals("The.Amazing.World.of.Gumball.S01E01.720p.WEB-DL.H264-B.mkv", best(sister, show, titles = setOf("The Amazing World of Gumball")).stream.behaviorHints.filename)
+    }
+
+    @Test
+    fun `a bigger file that is not too heavy keeps what its subtitles are worth`() {
+        val bigger = row("Film.2020.1080p.WEB-DL.H264-B", 12.0, subs(95))
+        assertEquals("Film.2020.1080p.WEB-DL.H264-B.mkv", best(row("Film.2020.1080p.WEB-DL.H264-A", 9.0, subs(40)), bigger).stream.behaviorHints.filename)
     }
 }

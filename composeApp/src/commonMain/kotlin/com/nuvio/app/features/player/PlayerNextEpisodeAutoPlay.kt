@@ -3,6 +3,7 @@ package com.nuvio.app.features.player
 import com.nuvio.app.features.asafnuvio.KnownTitles
 import com.nuvio.app.features.downloads.DownloadsSettingsRepository
 import com.nuvio.app.features.streams.SmartStreamRanking
+import com.nuvio.app.features.streams.smartRuntimeSeconds
 import com.nuvio.app.features.streams.SmartStreamSettingsRepository
 import com.nuvio.app.features.streams.currentSmartDeviceProfile
 import com.nuvio.app.core.ui.NuvioToastController
@@ -249,7 +250,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
                     settings = smartSettings,
                     device = currentSmartDeviceProfile(),
                     debridEnabled = debridSettings.canResolvePlayableLinks,
-                    isEpisode = true,
+                    runtimeSeconds = smartRuntimeSeconds(type, parentMetaId, nextVideo.id, nextVideo.season, nextVideo.episode),
                     preferredBingeGroup = currentStreamBingeGroup,
                     titles = KnownTitles.peek(type, nextVideo.id),
                 ).ranked.firstOrNull()?.stream
@@ -391,7 +392,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
                         triedKeys = triedKeys,
                         failedAddonId = failed.addonId,
                         failedInfoHash = failed.p2pInfoHash,
-                        isEpisode = true,
+                        runtimeSeconds = smartRuntimeSeconds(type, parentMetaId, nextVideo.id, nextVideo.season, nextVideo.episode),
                         titles = KnownTitles.peek(type, nextVideo.id),
                     )
                 },

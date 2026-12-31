@@ -37,10 +37,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.nuvio.app.core.format.formatDateSkeleton
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.calendar.rememberDateText
 import kotlin.time.Instant
@@ -62,6 +64,8 @@ import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 internal val SportsLiveColor = Color(0xFFFF5A5F)
+internal val SportsGameCardWidth = 296.dp
+internal val SportsGameCardHeight = 122.dp
 private val SportsDivider = 1.dp
 
 @Composable
@@ -70,6 +74,14 @@ internal fun sportsDayLabel(offset: Int): String = when (offset) {
     0 -> stringResource(Res.string.live_tv_sports_hub_today)
     1 -> stringResource(Res.string.live_tv_sports_hub_tomorrow)
     else -> rememberDateText(liveTvSportsToday() + offset, "EEEMMMd")
+}
+
+@Composable
+private fun sportsStartLabel(startMillis: Long): String {
+    val time = formatLiveTvEpgTime(startMillis)
+    val day = Instant.fromEpochMilliseconds(startMillis).toLocalDateTime(TimeZone.currentSystemDefault()).date.toEpochDays().toLong()
+    val offset = (day - liveTvSportsToday()).toInt()
+    return if (offset == 0) time else "${sportsDayLabel(offset)} · $time"
 }
 
 @Composable
@@ -157,21 +169,26 @@ internal fun SportsLiveRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(events, key = { it.key }) { event ->
-                SportsLiveCard(event = event, hideScores = hideScores, onClick = { onEventClick(event) })
+                SportsGameCard(
+                    event = event,
+                    hideScores = hideScores,
+                    modifier = Modifier
+                        .width(SportsGameCardWidth)
+                        .heightIn(min = SportsGameCardHeight)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(LiveTvTileColor),
+                    onClick = { onEventClick(event) },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun SportsLiveCard(event: LiveTvSportsEvent, hideScores: Boolean, onClick: () -> Unit) {
+internal fun SportsGameCard(event: LiveTvSportsEvent, hideScores: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val tokens = MaterialTheme.nuvio
     Column(
-        modifier = Modifier
-            .width(296.dp)
-            .heightIn(min = 122.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(LiveTvTileColor)
+        modifier = modifier
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -188,7 +205,20 @@ private fun SportsLiveCard(event: LiveTvSportsEvent, hideScores: Boolean, onClic
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            SportsLiveStatus(event = event, hideScores = hideScores, modifier = Modifier.widthIn(max = 130.dp))
+            if (event.state == LiveTvSportsState.Live) {
+                SportsLiveStatus(event = event, hideScores = hideScores, modifier = Modifier.widthIn(max = 130.dp))
+            } else {
+                val isFinished = event.state == LiveTvSportsState.Finished
+                Text(
+                    text = event.statusDetail.takeIf { isFinished && it.isNotBlank() && !hideScores } ?: sportsStartLabel(event.startMillis),
+                    modifier = Modifier.widthIn(max = 170.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isFinished) tokens.colors.textMuted else tokens.colors.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (event.competitors.size == 2) {
             SportsMatchup(event = event, hideScores = hideScores, logoSize = 40.dp)
@@ -473,14 +503,17 @@ private fun SportsRowStatus(event: LiveTvSportsEvent, hasSources: Boolean, hideS
 internal fun sportsLeagueLine(event: LiveTvSportsEvent): String =
     listOfNotNull(event.league.label, event.competition).joinToString(" · ")
 
-internal fun formatSportsStart(startMillis: Long, nowMillis: Long): String {
+internal fun formatSportsStart(
+    startMillis: Long,
+    nowMillis: Long,
+    localeTag: String = Locale.current.toLanguageTag(),
+): String {
     val zone = TimeZone.currentSystemDefault()
     val start = Instant.fromEpochMilliseconds(startMillis).toLocalDateTime(zone)
     val today = Instant.fromEpochMilliseconds(nowMillis).toLocalDateTime(zone).date
     val time = formatLiveTvEpgTime(startMillis)
     if (start.date == today) return time
-    val (_, month, day) = start.date.toString().split('-')
-    return "$day/$month $time"
+    return "${formatDateSkeleton(start.date.toString(), localeTag, "Md")} $time"
 }
 
 @Composable

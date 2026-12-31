@@ -23,6 +23,12 @@ internal enum class SmartMobileData {
     BEST_QUALITY,
 }
 
+internal enum class SmartQualityProfile {
+    EFFICIENCY,
+    BALANCED,
+    MAXIMUM,
+}
+
 internal enum class SmartHdrFilter(val label: String) {
     DOLBY_VISION("Dolby Vision"),
     HDR10("HDR10 / HDR10+"),
@@ -52,6 +58,7 @@ internal data class SmartStreamSettings(
     val mobileData: SmartMobileData = SmartMobileData.SAVE_DATA,
     val autoPlay: Boolean = false,
     val smartSorting: Boolean = true,
+    val qualityProfile: SmartQualityProfile = SmartQualityProfile.BALANCED,
 )
 
 /** AsafNuvio: SDR alone is chosen, so the site is asked for its list without HDR and Dolby Vision ([siteRowsAsked]). */
@@ -89,6 +96,7 @@ internal object SmartStreamSettingsRepository {
             "remember=${if (settings.rememberChoices) 1 else 0}",
             "limit=${settings.resolutionLimit.name}",
             "mobile=${settings.mobileData.name}",
+            "quality=${settings.qualityProfile.name}",
             "auto=${if (settings.autoPlay) 1 else 0}",
             "smartsort=${if (settings.smartSorting) 1 else 0}",
             "res=${f.resolutions.joinToString(",") { it.name }}",
@@ -113,6 +121,7 @@ internal object SmartStreamSettingsRepository {
             rememberChoices = map["remember"] != "0",
             resolutionLimit = enumOr(map["limit"], SmartResolutionLimit.AUTO),
             mobileData = enumOr(map["mobile"], SmartMobileData.SAVE_DATA),
+            qualityProfile = enumOr(map["quality"], SmartQualityProfile.BALANCED),
             autoPlay = map["auto"] == "1",
             smartSorting = map["smartsort"] != "0",
             filters = SmartStreamFilters(
