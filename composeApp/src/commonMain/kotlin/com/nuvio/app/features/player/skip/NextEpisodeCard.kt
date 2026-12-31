@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,6 +53,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -306,25 +309,30 @@ fun NextEpisodeCard(
 /** AsafNuvio: a long source name is shortened, never the seconds after it. */
 @Composable
 private fun PlayingViaLine(sourceName: String, seconds: Int) {
+    val style = LocalTextStyle.current.copy(fontSize = 10.sp)
+    val measurer = rememberTextMeasurer()
     val sentence = stringResource(Res.string.player_next_episode_playing_via_countdown, SOURCE_NAME_MARK, seconds)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        StatusText(sentence.substringBefore(SOURCE_NAME_MARK))
-        StatusText(sourceName, Modifier.weight(1f, fill = false))
-        StatusText(sentence.substringAfter(SOURCE_NAME_MARK, ""))
+    BoxWithConstraints {
+        val line = remember(sentence, sourceName, style, constraints.maxWidth) {
+            fun fits(name: String) =
+                measurer.measure(sentence.replace(SOURCE_NAME_MARK, name), style, maxLines = 1).size.width <= constraints.maxWidth
+            val name = if (fits(sourceName)) {
+                sourceName
+            } else {
+                (sourceName.length - 1 downTo 1).firstOrNull { fits(sourceName.take(it).trimEnd() + "…") }
+                    ?.let { sourceName.take(it).trimEnd() + "…" }
+                    ?: "…"
+            }
+            sentence.replace(SOURCE_NAME_MARK, name)
+        }
+        Text(
+            text = line,
+            color = Color.White.copy(alpha = 0.78f),
+            style = style,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
 private const val SOURCE_NAME_MARK = "\u0001"
-
-@Composable
-private fun StatusText(text: String, modifier: Modifier = Modifier) {
-    if (text.isEmpty()) return
-    Text(
-        text = text,
-        color = Color.White.copy(alpha = 0.78f),
-        fontSize = 10.sp,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier,
-    )
-}
