@@ -118,7 +118,7 @@ fun NextEpisodeCard(
         val shape = RoundedCornerShape(16.dp)
         Row(
             modifier = Modifier
-                .widthIn(max = if (stillWatchingCountdownSec != null || offersCancel) 360.dp else 292.dp)
+                .widthIn(max = if (offersCancel) 400.dp else if (stillWatchingCountdownSec != null) 360.dp else 292.dp)
                 .graphicsLayer { translationX = animatedOffsetX }
                 .clip(shape)
                 .ambientLiquidGlass(
@@ -226,15 +226,14 @@ fun NextEpisodeCard(
                         stringResource(Res.string.player_still_watching_countdown, stillWatchingCountdownSec)
                     !isPlayable && !nextEpisode.unairedMessage.isNullOrBlank() -> nextEpisode.unairedMessage
                     isAutoPlaySearching -> stringResource(Res.string.player_next_episode_finding_source)
-                    !autoPlaySourceName.isNullOrBlank() && autoPlayCountdownSec != null ->
-                        stringResource(
-                            Res.string.player_next_episode_playing_via_countdown,
-                            autoPlaySourceName,
-                            autoPlayCountdownSec,
-                        )
                     else -> null
                 }
-                if (autoPlayStatus != null) {
+                val countsDown = stillWatchingCountdownSec == null && isPlayable && !isAutoPlaySearching &&
+                    !autoPlaySourceName.isNullOrBlank() && autoPlayCountdownSec != null
+                if (countsDown) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    PlayingViaLine(sourceName = autoPlaySourceName.orEmpty(), seconds = autoPlayCountdownSec ?: 0)
+                } else if (autoPlayStatus != null) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = autoPlayStatus,
@@ -302,4 +301,30 @@ fun NextEpisodeCard(
             }
         }
     }
+}
+
+/** AsafNuvio: a long source name is shortened, never the seconds after it. */
+@Composable
+private fun PlayingViaLine(sourceName: String, seconds: Int) {
+    val sentence = stringResource(Res.string.player_next_episode_playing_via_countdown, SOURCE_NAME_MARK, seconds)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        StatusText(sentence.substringBefore(SOURCE_NAME_MARK))
+        StatusText(sourceName, Modifier.weight(1f, fill = false))
+        StatusText(sentence.substringAfter(SOURCE_NAME_MARK, ""))
+    }
+}
+
+private const val SOURCE_NAME_MARK = "\u0001"
+
+@Composable
+private fun StatusText(text: String, modifier: Modifier = Modifier) {
+    if (text.isEmpty()) return
+    Text(
+        text = text,
+        color = Color.White.copy(alpha = 0.78f),
+        fontSize = 10.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
 }
