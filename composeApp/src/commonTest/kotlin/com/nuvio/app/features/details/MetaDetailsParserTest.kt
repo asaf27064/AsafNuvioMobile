@@ -447,6 +447,20 @@ class MetaDetailsParserTest {
         assertEquals("https://img/landscape.jpg", result.background)
     }
 
+    @Test
+    fun `an embedded stream that is only a YouTube video is kept and played here`() {
+        val result = MetaDetailsParser.parse(
+            """
+            {"meta":{"id":"yt_id:dQw4w9WgXcQ","type":"YouTube","name":"Clip","videos":[{"id":"yt_id:dQw4w9WgXcQ:1:1","title":"Clip","season":1,"episode":1,
+              "streams":[{"name":"In the app","ytId":" dQw4w9WgXcQ "},{"name":"Outside","externalUrl":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"},{"name":"Empty","ytId":" "}]}]}}
+            """.trimIndent(),
+        )
+
+        val streams = result.findEmbeddedStreams("yt_id:dQw4w9WgXcQ:1:1")
+        assertEquals(listOf("In the app", "Outside"), streams.map { it.name })
+        assertEquals(listOf("dQw4w9WgXcQ", null), streams.map { it.youTubeIdToResolve })
+    }
+
     private fun parseEpisode(runtime: JsonElement?): MetaVideo {
         val payload = buildJsonObject {
             put("id", "show")

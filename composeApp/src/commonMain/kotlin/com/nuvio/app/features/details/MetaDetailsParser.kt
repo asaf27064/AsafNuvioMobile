@@ -434,7 +434,9 @@ internal object MetaDetailsParser {
             val url = obj.string("url")
             val infoHash = obj.string("infoHash")
             val externalUrl = obj.string("externalUrl")
-            if (url == null && infoHash == null && externalUrl == null) return@mapNotNull null
+            // AsafNuvio: a stream that is only a YouTube video is played here too, as one from the streams resource is.
+            val ytId = obj.string("ytId")?.trim()?.takeIf { it.isNotEmpty() }
+            if (url == null && infoHash == null && externalUrl == null && ytId == null) return@mapNotNull null
 
             val hintsObj = obj["behaviorHints"] as? JsonObject
             val proxyHeaders = hintsObj
@@ -451,6 +453,7 @@ internal object MetaDetailsParser {
                 infoHash = infoHash,
                 fileIdx = obj.int("fileIdx"),
                 externalUrl = externalUrl,
+                ytId = ytId,
                 addonName = addonName,
                 addonId = "embedded",
                 streamType = normalizeStreamType(obj.string("type")),
