@@ -53,7 +53,19 @@ internal data class SmartStreamInfo(
     val languages: SmartStreamLanguages = SmartStreamLanguages(emptySet(), multiAudio = false),
     /** AsafNuvio: how well the Hebrew subtitles fit. */
     val subtitles: SubMatch? = null,
+    /** AsafNuvio: the name says it is SDR. */
+    val saysSdr: Boolean = false,
+    /** AsafNuvio: from a release group that leaves the HDR mark out of its names. */
+    val noMarkGroup: Boolean = false,
 ) {
+    /**
+     * AsafNuvio (Asaf, 2026-12-31): a 4K file from a disc whose name says neither HDR nor SDR, so it is not counted as a
+     * regular one. The same rule as the site's no-HDR list and AsafNuvio TV.
+     */
+    val likelyUnmarkedHdr: Boolean
+        get() = hdr == null && !saysSdr && (resolution?.lines ?: 0) >= 2160 &&
+            (source == SmartSource.REMUX || source == SmartSource.BLURAY || noMarkGroup)
+
     fun summary(instantLabel: String?): String = listOfNotNull(
         resolution?.label,
         codec?.takeIf { it != SmartCodec.OTHER }?.label,
@@ -86,6 +98,9 @@ internal object SmartStreamQuality {
     private val dolbyVision = Regex("${B}(dv|dovi|dolby ?vision)$E")
     private val hdr10Plus = Regex("${B}(hdr10\\+|hdr10plus|hdr10p)")
     private val hdr10 = Regex("${B}(hdr10|hdr|hlg)$E")
+
+    private val sdr = Regex("${B}sdr$E")
+    private val noMarkGroups = Regex("${B}(framestor|hqmux|sicfoi)$E")
 
     private val hevc = Regex("${B}(hevc|x265|h ?265)$E")
     private val h264 = Regex("${B}(avc|x264|h ?264)$E")
@@ -163,6 +178,8 @@ internal object SmartStreamQuality {
             isLowQuality = lowQuality.containsMatchIn(text) && !webdl.containsMatchIn(text) && !bluray.containsMatchIn(text),
             languages = SmartLanguageReader.read(raw, text, parsed?.languages.orEmpty()),
             subtitles = SubMatch.of(stream),
+            saysSdr = sdr.containsMatchIn(text),
+            noMarkGroup = noMarkGroups.containsMatchIn(text),
         )
     }
 

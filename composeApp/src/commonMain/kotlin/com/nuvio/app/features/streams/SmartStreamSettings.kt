@@ -54,6 +54,10 @@ internal data class SmartStreamSettings(
     val smartSorting: Boolean = true,
 )
 
+/** AsafNuvio: SDR alone is chosen, so the site is asked for its list without HDR and Dolby Vision ([siteRowsAsked]). */
+internal val SmartStreamSettings.noHdrList: Boolean
+    get() = smartSorting && filters.hdr == setOf(SmartHdrFilter.SDR)
+
 internal expect object SmartStreamSettingsStorage {
     fun load(): String?
     fun save(value: String)

@@ -2,6 +2,7 @@ package com.nuvio.app.features.streams
 
 import com.nuvio.app.features.addons.AddonManifest
 import com.nuvio.app.features.addons.ManagedAddon
+import com.nuvio.app.features.asafnuvio.SiteStreamRows
 import com.nuvio.app.features.plugins.PluginRepositoryItem
 import com.nuvio.app.features.plugins.PluginRuntimeResult
 import com.nuvio.app.features.plugins.PluginScraper
@@ -21,6 +22,18 @@ internal data class InstalledStreamAddonTarget(
 
 internal fun ManagedAddon.streamAddonInstanceId(manifestId: String): String =
     "addon:$manifestId:$manifestUrl"
+
+/**
+ * AsafNuvio: the source rows as they are asked now: no second copy of the site's sources, and its no-HDR list in place of
+ * the main one while the filters are set to SDR alone. The row's own address stays, so its id does too.
+ */
+internal fun List<ManagedAddon>.siteRowsAsked(settings: SmartStreamSettings = SmartStreamSettingsRepository.state.value): List<ManagedAddon> {
+    val rows = SiteStreamRows.withoutSpareBackup(this) { it.manifestUrl }
+    if (!settings.smartSorting) return rows
+    return SiteStreamRows.asked(rows, settings.noHdrList, { it.manifestUrl }) { main, twin ->
+        main.copy(manifest = main.manifest?.copy(transportUrl = twin.manifestUrl))
+    }
+}
 
 internal data class PluginProviderGroup(
     val addonId: String,

@@ -96,7 +96,11 @@ object StreamsRepository {
         )
     }
 
-    private fun load(type: String, videoId: String, parentMetaId: String?, season: Int?, episode: Int?, manualSelection: Boolean, forceRefresh: Boolean) {
+    /** AsafNuvio: the open page's list again after a filter changed what is asked; it starts nothing by itself. */
+    fun askAgain(type: String, videoId: String, parentMetaId: String?, season: Int?, episode: Int?, manualSelection: Boolean) =
+        load(type, videoId, parentMetaId, season, episode, manualSelection, forceRefresh = false, listOnly = true)
+
+    private fun load(type: String, videoId: String, parentMetaId: String?, season: Int?, episode: Int?, manualSelection: Boolean, forceRefresh: Boolean, listOnly: Boolean = false) {
         KnownTitles.open(type, videoId)
         val pluginUiState = if (AppFeaturePolicy.pluginsEnabled) {
             PluginRepository.initialize()
@@ -111,7 +115,8 @@ object StreamsRepository {
             episode = episode,
             manualSelection = manualSelection,
         )
-        val requestKey = "$requestToken::pluginsGrouped=${pluginUiState.groupStreamsByRepository}"
+        val requestKey = "$requestToken::pluginsGrouped=${pluginUiState.groupStreamsByRepository}" +
+            "::noHdr=${SmartStreamSettingsRepository.state.value.noHdrList}"
         val currentState = _uiState.value
         if (
             !forceRefresh &&
@@ -141,10 +146,11 @@ object StreamsRepository {
         )
         val autoPlayMode = playerSettings.streamAutoPlayMode
         val smartSettings = SmartStreamSettingsRepository.state.value
-        val smartAutoPlay = !manualSelection && smartSettings.autoPlay
+        val picksByHand = manualSelection || listOnly
+        val smartAutoPlay = !picksByHand && smartSettings.autoPlay
         val smartDevice = if (smartAutoPlay) currentSmartDeviceProfile() else null
         val isAutoPlayEnabled = smartAutoPlay || (
-            !manualSelection && autoPlayMode != StreamAutoPlayMode.MANUAL &&
+            !picksByHand && autoPlayMode != StreamAutoPlayMode.MANUAL &&
                 !(autoPlayMode == StreamAutoPlayMode.REGEX_MATCH &&
                     !StreamAutoPlayPolicy.isRegexSelectionConfigured(playerSettings.streamAutoPlayRegex))
             )
@@ -165,7 +171,7 @@ object StreamsRepository {
 
         // Enable direct auto-play flow if normal auto-play is enabled,
         // OR if we have a persisted binge group in MANUAL mode
-        val bingeGroupDirectFlow = !manualSelection &&
+        val bingeGroupDirectFlow = !picksByHand &&
             persistedBingeGroup != null &&
             autoPlayMode == StreamAutoPlayMode.MANUAL
         val isDirectAutoPlayFlow = isAutoPlayEnabled || bingeGroupDirectFlow
@@ -225,7 +231,7 @@ object StreamsRepository {
         val serverSources = ServerStreams.sources(type, videoId, season, episode, forceRefresh, debridSettings)
         val preferredGroupIds = serverSources.filter { it.preferred }.mapTo(mutableSetOf()) { it.addonId }
         val installedAddons = if (isNativeServerRequest) emptyList() else AddonRepository.uiState.value.addons.enabledAddons()
-            .let { list -> com.nuvio.app.features.asafnuvio.SiteStreamRows.withoutSpareBackup(list) { it.manifestUrl } } // AsafNuvio: no second copy of the site's sources
+            .siteRowsAsked() // AsafNuvio: the site's rows, see there
         val pluginScrapers = if (AppFeaturePolicy.pluginsEnabled && !isNativeServerRequest) {
             PluginRepository.getEnabledScrapersForType(type)
         } else {

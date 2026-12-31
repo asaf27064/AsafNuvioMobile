@@ -66,7 +66,11 @@ internal class StreamSearchTargets(
     /** Changes whenever the queried sources or the debrid account change, so a search for an older setup is not reused. */
     val sourceConfiguration: String
         get() = buildList {
-            streamAddons.forEach { add("addon:${it.addonId}") }
+            streamAddons.forEach { addon ->
+                add("addon:${addon.addonId}")
+                // AsafNuvio: the site's row asked for its no-HDR list is another search.
+                if (addon.manifestUrl.isNotEmpty() && addon.manifest.transportUrl != addon.manifestUrl) add("asked:${addon.manifest.transportUrl}")
+            }
             serverSources.forEach { add("server:${it.addonId}") }
             usenetSource?.let { add("usenet:${it.configurationKey}") }
             pluginProviderGroups.forEach { group ->

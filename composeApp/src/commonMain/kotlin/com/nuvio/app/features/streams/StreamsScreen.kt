@@ -107,6 +107,7 @@ import com.nuvio.app.features.watched.watchedItemKeys
 import com.nuvio.app.navigation.LocalUseNativeNavigation
 import com.nuvio.app.navigation.LocalNativeNavigationBarHidden
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import nuvio.composeapp.generated.resources.*
@@ -124,6 +125,8 @@ import com.nuvio.app.core.i18n.localizedEpisodeTitle
 // ---------------------------------------------------------------------------
 // Streams Screen
 // ---------------------------------------------------------------------------
+
+private const val NO_HDR_ASK_DELAY_MS = 400L
 
 @Composable
 fun StreamsScreen(
@@ -224,6 +227,17 @@ fun StreamsScreen(
             episode = episodeNumber,
             manualSelection = manualSelection,
         )
+    }
+
+    // AsafNuvio: SDR alone in the filters asks for the site's no-HDR list, any other choice for the main one.
+    val streamSettings by SmartStreamSettingsRepository.state.collectAsStateWithLifecycle()
+    val noHdrList = streamSettings.noHdrList
+    var askedNoHdrList by remember(videoId) { mutableStateOf(noHdrList) }
+    LaunchedEffect(videoId, noHdrList) {
+        if (askedNoHdrList == noHdrList) return@LaunchedEffect
+        delay(NO_HDR_ASK_DELAY_MS) // several filters may be chosen one after the other
+        askedNoHdrList = noHdrList
+        StreamsRepository.askAgain(type, videoId, parentMetaId, seasonNumber, episodeNumber, manualSelection)
     }
 
     LaunchedEffect(uiState.groups, storedProgress?.providerAddonId, preferredFilterApplied) {

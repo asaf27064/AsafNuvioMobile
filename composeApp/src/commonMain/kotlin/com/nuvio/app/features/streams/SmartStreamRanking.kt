@@ -189,7 +189,8 @@ internal object SmartStreamRanking {
             val kind = when (info.hdr) {
                 SmartHdr.DOLBY_VISION -> SmartHdrFilter.DOLBY_VISION
                 SmartHdr.HDR10, SmartHdr.HDR10_PLUS -> SmartHdrFilter.HDR10
-                null -> SmartHdrFilter.SDR
+                // AsafNuvio: a 4K disc file that says neither HDR nor SDR is nearly always HDR.
+                null -> if (info.likelyUnmarkedHdr) SmartHdrFilter.HDR10 else SmartHdrFilter.SDR
             }
             if (kind !in filters.hdr) return false
         }

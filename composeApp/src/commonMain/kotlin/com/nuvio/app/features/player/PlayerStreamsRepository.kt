@@ -28,7 +28,10 @@ import com.nuvio.app.features.streams.StreamSearchSessions
 import com.nuvio.app.features.streams.StreamSearchTargets
 import com.nuvio.app.features.streams.withoutPendingGroups
 import com.nuvio.app.features.streams.StreamsEmptyStateReason
+import com.nuvio.app.features.streams.SmartStreamSettingsRepository
 import com.nuvio.app.features.streams.StreamsUiState
+import com.nuvio.app.features.streams.noHdrList
+import com.nuvio.app.features.streams.siteRowsAsked
 import com.nuvio.app.features.livetv.LiveTvSportsSession
 import com.nuvio.app.features.livetv.LiveTvSportsSessions
 import com.nuvio.app.features.streams.sortedForGroupedDisplay
@@ -300,7 +303,8 @@ object PlayerStreamsRepository {
         } else {
             PluginsUiState(pluginsEnabled = false)
         }
-        val requestKey = "$type::$videoId::$season::$episode::pluginsGrouped=${pluginUiState.groupStreamsByRepository}"
+        val requestKey = "$type::$videoId::$season::$episode::pluginsGrouped=${pluginUiState.groupStreamsByRepository}" +
+            "::noHdr=${SmartStreamSettingsRepository.state.value.noHdrList}"
         PluginRepository.setLocalPluginSearchPaused(false)
         val current = stateFlow.value
         val cachedKey = requestKeyHolder()
@@ -352,7 +356,7 @@ object PlayerStreamsRepository {
         val serverSources = ServerStreams.sources(type, videoId, season, episode, forceRefresh, debridSettings)
         val preferredGroupIds = serverSources.filter { it.preferred }.mapTo(mutableSetOf()) { it.addonId }
         val installedAddons = if (isNativeServerRequest) emptyList() else AddonRepository.uiState.value.addons.enabledAddons()
-            .let { list -> com.nuvio.app.features.asafnuvio.SiteStreamRows.withoutSpareBackup(list) { it.manifestUrl } } // AsafNuvio: no second copy of the site's sources
+            .siteRowsAsked() // AsafNuvio: the site's rows, see there
         PlayerSettingsRepository.ensureLoaded()
         val playerSettings = PlayerSettingsRepository.uiState.value
         val pluginScrapers = if (AppFeaturePolicy.pluginsEnabled && !isNativeServerRequest) {
